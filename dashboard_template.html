@@ -23,7 +23,7 @@ p{margin:0;max-width:68ch}.soft{color:var(--soft)}
 #example.band{background:#ffe600;color:#191919;padding-block:14px}#example p{max-width:none}
 #example strong{font-weight:650}
 nav.band{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 24px;padding-block:12px;border-bottom:1px solid var(--line)}
-nav b{font-weight:600}
+nav b{font-weight:600}nav a{color:inherit;margin-right:auto}
 .pick{display:flex;flex-wrap:wrap;gap:6px}
 button{font:inherit;min-height:44px;padding:8px 16px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);cursor:pointer}
 button:hover{border-color:var(--ink)}
@@ -70,6 +70,7 @@ td::before{content:attr(data-l);color:var(--soft);font-weight:400;text-align:lef
 <div id="example" class="band" role="status"><p><strong>Example data.</strong> These trades are made up to show how the page works. They are not your results or a prediction.</p></div>
 <nav class="band" aria-label="Which data to show">
   <b>Paper trading results</b>
+  <a id="back" href="/" hidden>Back to the control screen</a>
   <div class="pick" id="source">
     <button id="show-real" data-v="real">My results</button>
     <button id="show-sample" data-v="sample">Example data</button>
@@ -118,7 +119,7 @@ td::before{content:attr(data-l);color:var(--soft);font-weight:400;text-align:lef
     <div><dt>So far</dt><dd>What a trade that is still open would make or lose if it closed at the last recorded price. It is not in the total.</dd></div>
     <div><dt>Why profit is an estimate</dt><dd>For gap trades, the app uses the stock's opening price that morning, not the exact price the trade got. The true figure can be higher or lower.</dd></div>
   </dl>
-  <p class="soft" style="margin-top:28px">This page was built on <span id="built"></span> and does not update by itself. To refresh it, run <code>python dashboard.py</code> in the trading-system folder.</p>
+  <p class="soft" style="margin-top:28px">This page was built on <span id="built"></span> and does not update by itself. <span id="refresh">To refresh it, run <code>python dashboard.py</code> in the trading-system folder.</span></p>
 </section>
 </main>
 <script type="application/json" id="data">__DASHBOARD_DATA__</script>
@@ -234,7 +235,7 @@ function draw() {
   $('title').textContent = !t.trades ? 'No paper trades recorded yet' : !closed ? 'No finished trades yet'
     : t.pnl > 0 ? `Up ${cash(t.pnl, 0)} so far` : t.pnl < 0 ? `Down ${cash(t.pnl, 0)} so far` : 'Level so far';
   $('intro').textContent = !t.trades
-    ? (days.length ? `The app has saved ${many(days.length, 'daily review')} but no trades. ` : '') + 'Once it places a paper trade, run python dashboard.py again and your results will appear here.'
+    ? (days.length ? `The app has saved ${many(days.length, 'daily review')} but no trades. ` : '') + `Once it places a paper trade, ${DATA.live ? 'reload this page' : 'run python dashboard.py again'} and your results will appear here.`
     : `Estimated pretend-money result from ${short(days[0].date)} to ${long(days[days.length - 1].date).replace(/^\w+ /, '')}.`
       + (t.unfinished ? ` ${many(t.unfinished, 'trade')} with no result ${t.unfinished === 1 ? 'is' : 'are'} not counted.` : '')
       + held.map(x => ` Holding ${x.shares.toLocaleString('en-US')} ${x.symbol}, ${signed(x.so_far)} so far.`).join('');
@@ -247,6 +248,7 @@ function draw() {
 
 const [builtDay, builtTime] = DATA.built.split('T');
 $('built').textContent = long(builtDay) + ' at ' + builtTime;
+if (DATA.live) { $('refresh').textContent = 'Reload it to see anything newer.'; $('back').hidden = false; }
 $('source').addEventListener('click', e => { if (e.target.dataset.v) { source = e.target.dataset.v; filter = 'all'; draw(); } });
 $('filter').addEventListener('click', e => { if (e.target.dataset.v) { filter = e.target.dataset.v; drawTrades(); } });
 draw();

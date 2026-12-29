@@ -14,7 +14,7 @@ The app trades **one** strategy, chosen by `STRATEGY` in `config.py`.
 - **How often it trades:** about once or twice a year. It never bets on a fall and never borrows.
 - **Loss limit:** if the account falls 30% below its highest value, the app sells and stops buying. To resume, review the losses, then delete `peak_equity.json`.
 - **What to expect:** in past prices it had smaller falls than holding SPY, but it also made less money. See `SLOW-TREND-RESULTS.md`.
-- **Running it:** leave `python scheduler.py` running, or run `python main.py` yourself while the US market is open on the first trading day of each month, then `python main.py --eod` after it closes. Running it more often is safe: it only trades when the account doesn't match the rule.
+- **Running it:** press Start on the control screen, or leave `python scheduler.py` running, or run `python main.py` yourself while the US market is open on the first trading day of each month, then `python main.py --eod` after it closes. Running it more often is safe: it only trades when the account doesn't match the rule.
 - It does not use OpenAI.
 
 ### Gaps (off)
@@ -53,12 +53,33 @@ trading-system/
 ├── filter_agent.py         ← validates technicals, enforces trade cap
 ├── risk_agent.py           ← sizes positions, enforces drawdown stop
 ├── reflector_agent.py      ← logs trades, runs LLM post-mortems
+├── Open control screen.bat ← double-click to open the control screen
+├── control_screen.py       ← runs the control screen
+├── control_screen.html     ← layout of the control screen
+├── scheduler.py            ← runs each stage at the right time
+├── run_state.py            ← lets the screen and scheduler find each other
 ├── dashboard.py            ← builds the results page (dashboard.html)
 ├── dashboard_template.html ← layout of the results page
 ├── main.py                 ← orchestrates the full pipeline
 ├── trade_log.json          ← created at runtime
 └── daily_summaries.json    ← created at runtime
 ```
+
+---
+
+## Control screen
+
+On Windows, double-click **Open control screen.bat**. On other computers, run `python control_screen.py`. A page opens in your browser where you can:
+
+- **Start and stop the app.** It keeps running if you close the page or its window. It stops when you press Stop or the computer shuts down, so press Start again after a restart. The computer must be on and awake at the time of the daily check.
+- **See** the account value, what it holds, the trend signal, how close the loss limit is, and what it would do at its next check.
+- **Open your trades and results,** always up to date.
+
+Good to know:
+- **Stopping doesn't sell anything.** What the app holds stays in the account, and the loss limit isn't checked until you start it again.
+- Only one copy of the app can run, whether you start it here or with `python scheduler.py`.
+- The page works only on this computer, never shows your keys, and only starts the app with paper money.
+- The app's notes are kept in `scheduler.log`.
 
 ---
 
@@ -158,4 +179,5 @@ The results page only reads the saved files. It needs no keys and never contacts
 - [ ] Add bracket orders (take-profit target at 2:1 R/R)
 - [ ] Feed prior day's Reflector insights into the Finder prompt
 - [x] Results page (`dashboard.py`)
+- [x] Control screen (`control_screen.py`)
 - [ ] Daily email summary

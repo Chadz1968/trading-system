@@ -23,22 +23,25 @@ Gaps:
   15:55 ET  — 5 minutes before closing: flatten all open positions
   16:05 ET  — 5 minutes after closing: end-of-day reflector + post-mortem
 
-Run with:
+Run with the Start button on the control screen (control_screen.py), or with:
     python scheduler.py
 
-Stop with Ctrl+C. Finished stages are only remembered while this is running, so
+Only one can run at a time. Stop with the Stop button, or Ctrl+C. Finished stages are only remembered while this is running, so
 restarting within a few minutes of a stage can run it again. Neither strategy
 places extra trades if that happens.
 """
 
+import sys
 import time
+import uuid
 import zoneinfo
 from datetime import date, datetime, timedelta
 
 from alpaca.trading.requests import GetCalendarRequest
 
 import main as trading_main
-from config import get_trading_client, STRATEGY
+import run_state
+from config import API_KEY, OPENAI_KEY, SECRET_KEY, STRATEGY, get_trading_client
 
 _ET = zoneinfo.ZoneInfo("America/New_York")
 _UK = zoneinfo.ZoneInfo("Europe/London")
@@ -142,7 +145,39 @@ class DailySchedule:
                     print(f"[Scheduler] ERROR in {label}: {exc}")
 
 
+class HideKeys:
+    """Passes printed text on with any key blanked out, because it may go to a log file."""
+
+    def __init__(self, stream):
+        self.stream = stream
+
+    def write(self, text: str) -> int:
+        self.stream.write(hide_keys(text))
+        return len(text)
+
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+
+def hide_keys(text: str) -> str:
+    for key in (API_KEY, SECRET_KEY, OPENAI_KEY):
+        if key:
+            text = text.replace(key, "[hidden]")
+    return text
+
+
 def main() -> None:
+    sys.stdout, sys.stderr = HideKeys(sys.stdout), HideKeys(sys.stderr)
+    lock = run_state.claim()
+    if lock is None:
+        sys.exit("[Scheduler] Already running, so this second one has closed. Only one can run at a time.")
+    with lock:
+        _run()
+
+
+def _run() -> None:
+    run_id, started = uuid.uuid4().hex, _now_et().isoformat()
+    run_state.write_status(run_id, started, started)
     et = _now_et()
     uk = _now_uk()
     print("=" * 60)
@@ -160,11 +195,16 @@ def main() -> None:
         for start, _, label, _ in stages:
             print(f"    {start:%H:%M} ET  ({start.astimezone(_UK):%H:%M %Z})  —  {label}")
     print()
-    print("  Press Ctrl+C to stop.\n")
+    print("  To stop: the Stop button on the control screen, or Ctrl+C here.\n")
 
     while True:
         schedule.run_due(_now_et())
-        time.sleep(30)
+        run_state.write_status(run_id, started, _now_et().isoformat())
+        for _ in range(30):
+            if run_state.stop_asked(run_id):
+                print(f"[Scheduler] Stopped from the control screen at {_fmt_time()}.")
+                return
+            time.sleep(1)
 
 
 if __name__ == "__main__":

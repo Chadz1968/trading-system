@@ -8,6 +8,10 @@ trade_log.json
 trade_log.csv
 peak_equity.json
 *.log
+scheduler.lock
+scheduler_status.json
+scheduler_stop.json
+*.tmp
 
 # Results page, rebuilt by dashboard.py (holds your trades)
 dashboard.html
