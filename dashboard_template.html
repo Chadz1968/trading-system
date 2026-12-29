@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paper trading results</title>
+<meta name="claude:search" content="A paper trading dashboard showing total profit or loss, a bar chart of each day's result, a table of trades and daily written reviews. Switch between saved results and clearly marked example data. White page with blue bars for profit, red bars for loss and a yellow strip for example data. Also known as a trading journal or profit and loss report.">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#fff,#191919);--ink:light-dark(#191919,#efefef);--soft:light-dark(#5c5c5c,#a8a8a8);
+--plane:light-dark(#eeeeeb,#262625);--line:light-dark(#dcdcd8,#3a3a39);
+--up:light-dark(#257de0,#338ced);--down:light-dark(#dc3c3d,#eb6263)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,52px) max(16px,calc((100% - 1120px)/2))}
+.plane{background:var(--plane)}
+h1{font-size:clamp(34px,6vw,52px);line-height:1.05;font-weight:600;letter-spacing:-.02em;margin:0 0 12px;text-wrap:balance}
+h2{font-size:24px;line-height:1.2;font-weight:600;margin:0 0 6px}
+p{margin:0;max-width:68ch}.soft{color:var(--soft)}
+[hidden]{display:none!important}
+
+#example.band{background:#ffe600;color:#191919;padding-block:14px}#example p{max-width:none}
+#example strong{font-weight:650}
+nav.band{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 24px;padding-block:12px;border-bottom:1px solid var(--line)}
+nav b{font-weight:600}
+.pick{display:flex;flex-wrap:wrap;gap:6px}
+button{font:inherit;min-height:44px;padding:8px 16px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--ink)}
+button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+:focus-visible{outline:3px solid var(--up);outline-offset:2px}
+
+dl.key{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px 28px;margin:28px 0 0}
+.key div{display:flex;flex-direction:column-reverse;justify-content:flex-end}
+.key dt{color:var(--soft)}.key dd{margin:0;font-size:32px;line-height:1.2;font-weight:600}
+
+figure{margin:36px 0 0;position:relative}
+figcaption{margin-bottom:12px}figcaption b{font-weight:600;display:block}
+svg{display:block;width:100%;height:280px;overflow:visible}
+svg text{fill:var(--soft);font-size:13px;font-variant-numeric:tabular-nums}
+.hit{fill:transparent}.day:focus{outline:none}.day:hover .hit,.day:focus .hit{fill:var(--ink);fill-opacity:.07}
+#tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);padding:8px 12px;border-radius:6px;font-size:14px;line-height:1.4;white-space:nowrap}
+#tip b{display:block;font-size:16px}
+
+.head{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:16px;margin-bottom:16px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th{font-weight:500;color:var(--soft);font-size:14px;text-align:left;padding:8px 12px 8px 0;border-bottom:1px solid var(--ink)}
+td{padding:11px 12px 11px 0;border-bottom:1px solid var(--line);vertical-align:top}
+.num{text-align:right}th.num+th:not(.num),td.num+td:not(.num){padding-left:16px}th:last-child,td:last-child{padding-right:0}
+td.name,td.pnl{font-weight:600}
+.mark{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:8px}
+.mark.up{background:var(--up)}.mark.down{background:var(--down)}
+
+article{display:grid;grid-template-columns:260px minmax(0,1fr);gap:4px 32px;padding:20px 0;border-top:1px solid var(--line)}
+article h3{font-size:17px;font-weight:600;margin:0}
+article ul{margin:0;padding-left:20px;max-width:68ch}article li+li{margin-top:4px}
+.big{font-size:22px;font-weight:600}
+.words{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 40px;margin:20px 0 0}
+.words dt{font-weight:600}.words dd{margin:0;max-width:60ch}
+code{background:var(--plane);padding:2px 6px;border-radius:4px;overflow-wrap:anywhere}
+.plane code{background:var(--bg)}
+@media(max-width:760px){
+dl.key{grid-template-columns:repeat(2,minmax(0,1fr))}.words,article{grid-template-columns:minmax(0,1fr)}
+thead{display:none}tr{display:block;padding:12px 0;border-bottom:1px solid var(--line)}
+td,td.num,td.num+td:not(.num){display:flex;justify-content:space-between;gap:16px;border:0;padding:3px 0;text-align:right}
+td::before{content:attr(data-l);color:var(--soft);font-weight:400;text-align:left}}
+</style>
+</head>
+<body>
+<div id="example" class="band" role="status"><p><strong>Example data.</strong> These trades are made up to show how the page works. They are not your results or a prediction.</p></div>
+<nav class="band" aria-label="Which data to show">
+  <b>Paper trading results</b>
+  <div class="pick" id="source">
+    <button id="show-real" data-v="real">My results</button>
+    <button id="show-sample" data-v="sample">Example data</button>
+  </div>
+</nav>
+<main>
+<section class="band">
+  <h1 id="title"></h1>
+  <p id="intro"></p>
+  <div id="figures">
+    <dl class="key" id="key"></dl>
+    <figure>
+      <figcaption><b>Profit or loss each day</b><span class="soft">Bars above the line are days that made money. Bars below it are days that lost money.</span></figcaption>
+      <svg id="chart" role="group" aria-label="Bar chart of profit or loss each day"></svg>
+      <div id="tip" hidden></div>
+    </figure>
+  </div>
+</section>
+<section class="band plane" id="reviews">
+  <h2>Daily reviews</h2>
+  <p class="soft">Written by the app's AI after each trading day. Treat them as ideas to check, not as advice.</p>
+  <div id="days" style="margin-top:20px"></div>
+</section>
+<section class="band" id="trades">
+  <div class="head">
+    <div><h2>Trades</h2><p class="soft" id="shown" aria-live="polite"></p></div>
+    <div class="pick" id="filter">
+      <button id="f-all" data-v="all">All</button><button id="f-win" data-v="win">Made money</button>
+      <button id="f-loss" data-v="loss">Lost money</button><button id="f-none" data-v="none">No result yet</button>
+    </div>
+  </div>
+  <table>
+    <thead><tr><th>Date</th><th>Stock</th><th>Bet</th><th class="num">Shares</th><th class="num">Opened at</th><th class="num">Closed at</th><th>Why it closed</th><th class="num">Profit or loss</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+</section>
+<section class="band plane">
+  <h2>What the words mean</h2>
+  <dl class="words">
+    <div><dt>Paper trade</dt><dd>A practice trade using pretend money. Nothing on this page involves real money.</dd></div>
+    <div><dt>Price will rise, price will fall</dt><dd>The app can bet either way. A bet that the price will fall makes money when the stock gets cheaper.</dd></div>
+    <div><dt>Hit its target</dt><dd>The price moved about 4% the right way, so the app closed the trade and kept the profit.</dd></div>
+    <div><dt>Hit its safety limit</dt><dd>The price moved about 2% the wrong way, so the app closed the trade to stop the loss growing.</dd></div>
+    <div><dt>Closed at end of day</dt><dd>Neither happened, so the app closed the trade before the market shut.</dd></div>
+    <div><dt>Why profit is an estimate</dt><dd>The app uses the stock's opening price that morning, not the exact price the trade got. The true figure can be higher or lower.</dd></div>
+  </dl>
+  <p class="soft" style="margin-top:28px">This page was built on <span id="built"></span> and does not update by itself. To refresh it, run <code>python dashboard.py</code> in the trading-system folder.</p>
+</section>
+</main>
+<script type="application/json" id="data">__DASHBOARD_DATA__</script>
+<script>
+{
+const DATA = JSON.parse(document.getElementById('data').textContent);
+const $ = id => document.getElementById(id);
+// Every value from the records goes in as plain text, never as page code.
+const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids); return e; };
+const svgEl = (tag, attrs, text) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text) e.textContent = text; return e; };
+const cash = (n, digits = 2) => '$' + Math.abs(n).toLocaleString('en-US', {minimumFractionDigits: digits, maximumFractionDigits: digits});
+const signed = (n, digits) => (n > 0 ? '+' : n < 0 ? '−' : '') + cash(n, digits);
+const day = (s, opts) => new Date(s + 'T12:00').toLocaleDateString('en-GB', opts);
+const short = s => day(s, {day: 'numeric', month: 'short'});
+const long = s => day(s, {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'});
+const many = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+const REASON = {target: 'Hit its target', stop: 'Hit its safety limit', flatten: 'Closed at end of day'};
+
+let source = DATA.real.total.trades ? 'real' : 'sample', filter = 'all';
+
+function tally(d) {
+  if (!d.trades) return 'No trades';
+  const parts = [many(d.trades, 'trade')];
+  if (d.wins) parts.push(d.wins + ' made money');
+  if (d.losses) parts.push(d.losses + ' lost money');
+  if (d.unfinished) parts.push(d.unfinished + ' with no result yet');
+  return parts.join(', ');
+}
+
+function drawChart() {
+  const svg = $('chart'), days = DATA[source].days, W = svg.clientWidth, H = 280;
+  svg.replaceChildren(); $('tip').hidden = true;
+  if (!W || !days.length) return;
+  const L = 62, top = 14, bottom = H - 30;
+  const hi = Math.max(0, ...days.map(d => d.pnl)), lo = Math.min(0, ...days.map(d => d.pnl));
+  const raw = (hi - lo || 100) / 4, p = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map(m => m * p).find(s => s >= raw);
+  const max = Math.ceil(hi / step) * step || (lo ? 0 : step), min = Math.floor(lo / step) * step;
+  const y = v => top + (max - v) / (max - min) * (bottom - top);
+  for (let i = Math.round(min / step); i <= Math.round(max / step); i++) {
+    const v = i * step;
+    svg.append(svgEl('line', {x1: L, x2: W, y1: y(v), y2: y(v), stroke: i ? 'var(--line)' : 'var(--soft)'}),
+      svgEl('text', {x: L - 10, y: y(v) + 4, 'text-anchor': 'end'}, signed(v, step < 1 ? 2 : 0)));
+  }
+  const slot = (W - L) / days.length, w = Math.min(24, Math.max(1, slot - 2)), every = Math.ceil(58 / slot);
+  days.forEach((d, i) => {
+    const x = L + slot * i, mid = x + slot / 2, label = long(d.date) + ': ' + (d.trades ? signed(d.pnl) + '. ' : '') + tally(d);
+    const g = svgEl('g', {class: 'day', tabindex: 0, role: 'img', 'aria-label': label});
+    g.append(svgEl('rect', {class: 'hit', x, y: top, width: slot, height: bottom - top}));
+    if (d.pnl) {
+      const a = y(0), b = y(d.pnl), r = Math.min(4, w / 2, Math.abs(a - b)), s = d.pnl > 0 ? 1 : -1, l = mid - w / 2, e = mid + w / 2;
+      g.append(svgEl('path', {fill: d.pnl > 0 ? 'var(--up)' : 'var(--down)',
+        d: `M${l},${a}V${b + s * r}Q${l},${b} ${l + r},${b}H${e - r}Q${e},${b} ${e},${b + s * r}V${a}Z`}));
+    }
+    if (i % every === 0) g.append(svgEl('text', {x: mid, y: H - 6, 'text-anchor': 'middle'}, short(d.date)));
+    const show = () => {
+      const t = $('tip');
+      t.replaceChildren(el('b', '', d.trades ? signed(d.pnl) : 'No trades'), long(d.date), ...(d.trades ? [el('br'), tally(d)] : []));
+      t.hidden = false;
+      t.style.left = Math.max(0, Math.min(W - t.offsetWidth, mid - t.offsetWidth / 2)) + 'px';
+      t.style.top = svg.getBoundingClientRect().top - svg.parentNode.getBoundingClientRect().top - t.offsetHeight + 8 + 'px';
+    };
+    const hide = () => { $('tip').hidden = true; };
+    g.addEventListener('pointerenter', show); g.addEventListener('pointerleave', hide);
+    g.addEventListener('focus', show); g.addEventListener('blur', hide);
+    svg.append(g);
+  });
+}
+
+function drawTrades() {
+  const all = DATA[source].trades;
+  const keep = all.filter(t => filter === 'all' || t.result === filter || (filter === 'none' && (t.result === 'open' || t.result === 'missing')));
+  for (const b of $('filter').children) b.setAttribute('aria-pressed', b.dataset.v === filter);
+  $('shown').textContent = `Showing ${keep.length} of ${many(all.length, 'trade')}, newest first.`;
+  const heads = [...document.querySelectorAll('thead th')];
+  $('rows').replaceChildren(...keep.map(t => {
+    const none = t.result === 'open' ? 'Still open' : t.result === 'missing' ? 'Not recorded' : '';
+    const pnl = none ? [none] : t.result === 'even' ? ['$0.00'] : [el('span', 'mark ' + (t.pnl > 0 ? 'up' : 'down')), signed(t.pnl)];
+    const cells = [[short(t.date)], [t.symbol], [t.side === 'buy' ? 'Price will rise' : 'Price will fall'], [t.shares.toLocaleString('en-US')],
+      [cash(t.entry)], [t.exit == null ? '–' : cash(t.exit)], [none ? '–' : REASON[t.reason] || t.reason || 'Not recorded'], [el('span', '', ...pnl)]];
+    return el('tr', '', ...cells.map((c, i) => {
+      const td = el('td', [heads[i].className, i === 1 ? 'name' : '', i === 7 ? 'pnl' : ''].join(' ').trim(), ...c);
+      td.dataset.l = heads[i].textContent;
+      return td;
+    }));
+  }));
+}
+
+function drawReviews() {
+  $('days').replaceChildren(...DATA[source].days.slice().reverse().map(d => {
+    const left = el('div', '', el('h3', '', long(d.date)));
+    if (d.trades) left.append(el('div', 'big', signed(d.pnl)));
+    left.append(el('div', 'soft', tally(d)));
+    const lines = d.review.split('\n').map(s => s.replace(/\*\*/g, '').trim()).filter(Boolean);
+    const right = el('div');
+    let list = null;
+    for (const line of lines) {
+      const point = line.match(/^(?:[-•*]|\d+[.)])\s+(.*)/);
+      if (!point) { list = null; right.append(el('p', '', line)); continue; }
+      if (!list) right.append(list = el('ul'));
+      list.append(el('li', '', point[1]));
+    }
+    if (!lines.length) right.append(el('p', 'soft', 'No review was saved for this day.'));
+    return el('article', '', left, right);
+  }));
+}
+
+function draw() {
+  const {total: t, days} = DATA[source], closed = t.trades - t.unfinished;
+  for (const b of $('source').children) b.setAttribute('aria-pressed', b.dataset.v === source);
+  $('example').hidden = source !== 'sample';
+  $('title').textContent = !t.trades ? 'No paper trades recorded yet' : !closed ? 'No finished trades yet'
+    : t.pnl > 0 ? `Up ${cash(t.pnl, 0)} so far` : t.pnl < 0 ? `Down ${cash(t.pnl, 0)} so far` : 'Level so far';
+  $('intro').textContent = !t.trades
+    ? (days.length ? `The app has saved ${many(days.length, 'daily review')} but no trades. ` : '') + 'Once it places a paper trade, run python dashboard.py again and your results will appear here.'
+    : `Estimated pretend-money result from ${short(days[0].date)} to ${long(days[days.length - 1].date).replace(/^\w+ /, '')}.`
+      + (t.unfinished ? ` ${many(t.unfinished, 'trade')} with no result ${t.unfinished === 1 ? 'is' : 'are'} not counted.` : '');
+  $('figures').hidden = $('trades').hidden = !t.trades;
+  $('reviews').hidden = !days.length;
+  const key = [['Trades', t.trades], ['Made money', t.wins], ['Lost money', t.losses], ['Share that made money', closed ? Math.round(t.wins / closed * 100) + '%' : '–']];
+  $('key').replaceChildren(...key.map(([k, v]) => el('div', '', el('dt', '', k), el('dd', '', String(v)))));
+  drawChart(); drawTrades(); drawReviews();
+}
+
+const [builtDay, builtTime] = DATA.built.split('T');
+$('built').textContent = long(builtDay) + ' at ' + builtTime;
+$('source').addEventListener('click', e => { if (e.target.dataset.v) { source = e.target.dataset.v; filter = 'all'; draw(); } });
+$('filter').addEventListener('click', e => { if (e.target.dataset.v) { filter = e.target.dataset.v; drawTrades(); } });
+draw();
+const resize = new ResizeObserver(drawChart); resize.observe($('chart'));
+}
+</script>
+</body>
+</html>

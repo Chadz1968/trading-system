@@ -8,3 +8,6 @@ trade_log.json
 trade_log.csv
 peak_equity.json
 *.log
+
+# Results page, rebuilt by dashboard.py (holds your trades)
+dashboard.html

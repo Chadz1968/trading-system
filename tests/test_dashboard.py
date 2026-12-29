@@ -1,0 +1,73 @@
+"""
+Checks for the results page. Everything here uses made-up data and temporary
+folders. Nothing contacts Alpaca or OpenAI.
+"""
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import dashboard
+
+TODAY = "2026-12-10"
+
+
+def _trade(day="2026-12-09", pnl=None, **extra):
+    return {"date": day, "symbol": "TEST", "side": "buy", "shares": 10, "entry_price": 100.0,
+            "exit_price": None if pnl is None else 100 + pnl / 10, "exit_reason": None, "pnl": pnl,
+            "outcome": "open" if pnl is None else "win" if pnl > 0 else "loss", **extra}
+
+
+def _page_data(html):
+    return json.loads(html.split('id="data">')[1].split("</script>")[0])
+
+
+def test_totals_add_up_and_unfinished_trades_are_left_out():
+    view = dashboard.build_view([_trade(pnl=50.25), _trade(pnl=-20), _trade(pnl=0), _trade()], [], TODAY)
+    assert view["total"] == {"trades": 4, "wins": 1, "losses": 1, "unfinished": 1, "pnl": 30.25}
+
+
+def test_only_todays_open_trade_counts_as_still_open():
+    view = dashboard.build_view([_trade(day="2026-12-09"), _trade(day=TODAY)], [], TODAY)
+    assert [t["result"] for t in view["trades"]] == ["open", "missing"]  # newest first
+
+
+def test_trades_beat_an_out_of_date_summary():
+    stale = {"date": "2026-12-09", "total_trades": 1, "wins": 0, "losses": 0, "total_pnl": 0, "insights": "Hi"}
+    day, = dashboard.build_view([_trade(pnl=40)], [stale], TODAY)["days"]
+    assert (day["pnl"], day["wins"], day["review"]) == (40, 1, "Hi")
+
+
+def test_summary_is_used_when_the_trades_are_gone_and_the_latest_one_wins():
+    first = {"date": "2026-12-09", "total_trades": 3, "wins": 1, "losses": 1, "total_pnl": 5, "insights": "a"}
+    second = {**first, "wins": 2, "total_pnl": 15, "insights": "b"}
+    view = dashboard.build_view([], [first, second], TODAY)
+    assert view["total"] == {"trades": 3, "wins": 2, "losses": 1, "unfinished": 0, "pnl": 15}
+    assert view["days"][0]["review"] == "b"
+
+
+def test_build_works_before_any_trade_and_never_mixes_in_the_examples(tmp_path):
+    data = _page_data(dashboard.build(tmp_path).read_text(encoding="utf-8"))
+    assert data["real"] == {"total": {"trades": 0, "wins": 0, "losses": 0, "unfinished": 0, "pnl": 0},
+                            "days": [], "trades": []}
+    assert all(t["symbol"].startswith("DEMO-") for t in data["sample"]["trades"])
+
+
+def test_text_in_a_review_cannot_break_the_page(tmp_path):
+    nasty = "</script><script>bad()</script>"
+    (tmp_path / "daily_summaries.json").write_text(json.dumps([{"date": "2026-12-09", "insights": nasty}]))
+    data = _page_data(dashboard.build(tmp_path).read_text(encoding="utf-8"))
+    assert data["real"]["days"][0]["review"] == nasty
+
+
+def test_missing_numbers_and_damaged_files(tmp_path):
+    log = tmp_path / "trade_log.json"
+    log.write_text(json.dumps([_trade(pnl=5, rsi=float("nan"))]))
+    dashboard.build(tmp_path)
+    log.write_text("[{")
+    with pytest.raises(SystemExit, match="trade_log.json is damaged"):
+        dashboard.build(tmp_path)
