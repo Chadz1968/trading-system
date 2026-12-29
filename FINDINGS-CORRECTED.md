@@ -79,7 +79,7 @@ A repeat run of the first test, and a stray 15-trade run covering only January 2
 
 ## Three strategies to consider testing
 
-No new market tests had been run when this comparison was written. A was tested afterwards: see `SLOW-TREND-RESULTS.md`. The outside results below were done by other people and have not been checked here.
+No new market tests had been run when this comparison was written. A and B were tested afterwards: see `SLOW-TREND-RESULTS.md` (narrow pass) and `STRONGEST-SECTORS-RESULTS.md` (fail). The outside results below were done by other people and have not been checked here.
 
 | | A. Slow trend | B. Strongest sectors | C. Hold gaps for days |
 |---|---|---|---|
