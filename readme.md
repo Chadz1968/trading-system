@@ -61,7 +61,7 @@ Finder → Filter → Risk → Place Orders → Reflector Log
 - Calls `gpt-4o-mini` to hypothesize news catalysts and rate each setup
 
 ### Filter Agent (`filter_agent.py`)
-- Rejects if today's volume < 1.5x the 20-day average
+- Rejects if yesterday's volume < 1.5x the 20-day average before it
 - Rejects longs with RSI > 80 or shorts with RSI < 20
 - Stops passing new candidates once `MAX_TRADES_PER_DAY` is reached
 

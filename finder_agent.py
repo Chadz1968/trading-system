@@ -5,10 +5,12 @@ then uses an LLM to identify likely news catalysts.
 
 import io
 import json
-from datetime import date, timedelta
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import requests
+from alpaca.data.enums import DataFeed
 from alpaca.data.historical import StockHistoricalDataClient
 from alpaca.data.requests import StockBarsRequest
 from alpaca.data.timeframe import TimeFrame
@@ -16,17 +18,20 @@ from openai import OpenAI
 
 from config import API_KEY, SECRET_KEY, OPENAI_KEY, GAP_THRESHOLD
 
+_ET = ZoneInfo("America/New_York")
+
 
 def get_sp500_symbols() -> list[str]:
     """Fetch current S&P 500 tickers from Wikipedia."""
     url = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
     html = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15).text
     tables = pd.read_html(io.StringIO(html))
-    symbols = tables[0]["Symbol"].str.replace(".", "-", regex=False).tolist()
+    # Alpaca writes share classes with a dot (BRK.B), the same as Wikipedia.
+    symbols = tables[0]["Symbol"].tolist()
     return symbols
 
 
-def _fetch_bars_in_batches(client: StockHistoricalDataClient, symbols: list[str], start, end, batch_size=100):
+def _fetch_bars_in_batches(client: StockHistoricalDataClient, symbols: list[str], start, end, feed=None, batch_size=100):
     """Fetch daily bars for symbols in batches to avoid API limits."""
     all_bars = {}
     for i in range(0, len(symbols), batch_size):
@@ -36,6 +41,7 @@ def _fetch_bars_in_batches(client: StockHistoricalDataClient, symbols: list[str]
             timeframe=TimeFrame.Day,
             start=start,
             end=end,
+            feed=feed,
         )
         bars = client.get_stock_bars(request)
         all_bars.update(bars.data)
@@ -43,19 +49,34 @@ def _fetch_bars_in_batches(client: StockHistoricalDataClient, symbols: list[str]
 
 
 def find_gaps(symbols: list[str], gap_threshold: float = GAP_THRESHOLD) -> list[dict]:
-    """Return stocks whose today-open vs prev-close gap exceeds threshold."""
-    client = StockHistoricalDataClient(API_KEY, SECRET_KEY)
-    today = date.today()
-    start = today - timedelta(days=7)   # wide window to ensure we get 2 trading days
+    """
+    Return stocks whose today-open vs prev-close gap exceeds threshold.
 
-    bars_data = _fetch_bars_in_batches(client, symbols, start=start, end=today)
+    Prices come from two requests. Finished days use the default feed, which
+    covers all US exchanges. Today uses the IEX exchange only, because Alpaca's
+    free plan refuses all-exchange prices from the last 15 minutes.
+    """
+    client = StockHistoricalDataClient(API_KEY, SECRET_KEY)
+    today = datetime.now(_ET).date()
+    start = today - timedelta(days=7)   # wide window to cover weekends and holidays
+
+    # A plain date means midnight UTC, which is before today's bar is stamped
+    # (midnight New York), so end=today returns finished days only.
+    past_bars = _fetch_bars_in_batches(client, symbols, start=start, end=today)
+    today_bars = _fetch_bars_in_batches(client, symbols, start=today, end=None, feed=DataFeed.IEX)
 
     candidates = []
-    for symbol, bars in bars_data.items():
-        if len(bars) < 2:
+    no_price_today = 0
+    for symbol, history in past_bars.items():
+        history = [b for b in history if b.timestamp.astimezone(_ET).date() < today]
+        current = [b for b in today_bars.get(symbol, []) if b.timestamp.astimezone(_ET).date() == today]
+        if not history:
             continue
-        prev_close = bars[-2].close
-        today_open = bars[-1].open
+        if not current:
+            no_price_today += 1
+            continue
+        prev_close = history[-1].close
+        today_open = current[-1].open
         gap_pct = (today_open - prev_close) / prev_close
         if abs(gap_pct) >= gap_threshold:
             candidates.append(
@@ -64,9 +85,12 @@ def find_gaps(symbols: list[str], gap_threshold: float = GAP_THRESHOLD) -> list[
                     "prev_close": round(prev_close, 2),
                     "today_open": round(today_open, 2),
                     "gap_pct": round(gap_pct, 4),
-                    "volume": bars[-1].volume,
+                    "volume": current[-1].volume,
                 }
             )
+
+    if no_price_today:
+        print(f"[Finder] {no_price_today} stocks skipped: no price for today yet.")
 
     return sorted(candidates, key=lambda x: abs(x["gap_pct"]), reverse=True)
 
