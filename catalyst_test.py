@@ -34,6 +34,7 @@ MAIN = (0.05, 0.10)          # (smallest reaction, trailing stop)
 NEARBY = [(0.05, 0.07), (0.05, 0.15), (0.03, 0.10), (0.08, 0.10)]
 MIN_NEARBY_PASSES = 3
 RESHUFFLES = 5000
+BROWSER = {"User-Agent": "Mozilla/5.0"}
 FIRST = (date(2010, 1, 1), date(2018, 12, 31))
 FINAL = (date(2019, 1, 1), date(2025, 12, 31))
 
@@ -64,12 +65,12 @@ def find_signals(stocks, results, joined, spy, smallest, start, end) -> list[dic
     return sorted(found, key=lambda s: (s["day"], -s["reaction"], s["symbol"]))
 
 
-def make_trade(days: dict, buy: int, stop: float | None) -> dict:
+def make_trade(days: dict, buy: int, stop: float | None, max_days: int = MAX_DAYS) -> dict:
     """Buy at the open. `path` is the value of $1 at each close, before costs."""
     opens, highs, lows, closes, factor = (days[k] for k in ("open", "high", "low", "close", "factor"))
     paid = opens[buy] * factor[buy]
     highest, path, stopped = opens[buy], [], False
-    last = buy + MAX_DAYS - 1
+    last = buy + max_days - 1
     for k in range(buy, last + 1):
         price = closes[k]
         if stop is not None and lows[k] <= highest * (1 - stop):
@@ -83,12 +84,13 @@ def make_trade(days: dict, buy: int, stop: float | None) -> dict:
             "profit": path[-1][1] * (1 - selling) / (1 + COST) - 1}
 
 
-def basket(stocks: dict, joined: dict) -> dict[date, tuple[float, float]]:
-    """Each day's average growth of every company in the test: (open to close, close to close)."""
+def basket(stocks: dict, joined: dict, left: dict | None = None) -> dict[date, tuple[float, float]]:
+    """Each day's average growth of every company in the index: (open to close, close to close)."""
+    left = left or {}
     sums = defaultdict(lambda: [0.0, 0.0, 0])
     for symbol, days in stocks.items():
         for k in range(1, len(days["dates"])):
-            if days["dates"][k] < joined[symbol]:
+            if not joined[symbol] <= days["dates"][k] < left.get(symbol, date.max):
                 continue
             total = sums[days["dates"][k]]
             total[0] += days["close"][k] / days["open"][k]
@@ -97,10 +99,10 @@ def basket(stocks: dict, joined: dict) -> dict[date, tuple[float, float]]:
     return {d: (a / n, b / n) for d, (a, b, n) in sums.items()}
 
 
-def make_trades(stocks, signals, average_company, stop) -> list[dict]:
+def make_trades(stocks, signals, average_company, stop, max_days=MAX_DAYS) -> list[dict]:
     trades = []
     for s in signals:
-        t = {**s, **make_trade(stocks[s["symbol"]], s["buy"], stop)}
+        t = {**s, **make_trade(stocks[s["symbol"]], s["buy"], stop, max_days)}
         growth = average_company[t["path"][0][0]][0]
         for d, _ in t["path"][1:]:
             growth *= average_company[d][1]
@@ -270,34 +272,42 @@ def load_results(folder: str) -> dict[str, list[date]]:
 
 def download(folder: str) -> None:
     """Today's S&P 500 list from Wikipedia and daily prices from Yahoo Finance."""
+    import requests
+
+    os.makedirs(os.path.join(folder, "prices"), exist_ok=True)
+    page = requests.get("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies", headers=BROWSER, timeout=30).text
+    table = pd.read_html(io.StringIO(page))[0]
+    joined = pd.to_datetime(table["Date added"], errors="coerce").dt.strftime("%Y-%m-%d").fillna("")
+    pd.DataFrame({"symbol": table["Symbol"], "joined": joined}).to_csv(os.path.join(folder, "members.csv"), index=False)
+    for symbol in [*table["Symbol"], "SPY"]:
+        download_prices(folder, symbol)
+
+
+def download_prices(folder: str, symbol: str) -> None:
     import time
 
     import requests
 
-    headers = {"User-Agent": "Mozilla/5.0"}
-    os.makedirs(os.path.join(folder, "prices"), exist_ok=True)
-    page = requests.get("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies", headers=headers, timeout=30).text
-    table = pd.read_html(io.StringIO(page))[0]
-    joined = pd.to_datetime(table["Date added"], errors="coerce").dt.strftime("%Y-%m-%d").fillna("")
-    pd.DataFrame({"symbol": table["Symbol"], "joined": joined}).to_csv(os.path.join(folder, "members.csv"), index=False)
     seconds = lambda d: int(datetime(d.year, d.month, d.day, tzinfo=UTC).timestamp())
     period = {"period1": seconds(date(2009, 1, 1)), "period2": seconds(date(2026, 1, 1)), "interval": "1d"}
-    for symbol in [*table["Symbol"], "SPY"]:
-        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol.replace('.', '-')}"
-        for attempt in range(4):
-            reply = requests.get(url, params=period, headers=headers, timeout=30)
-            if reply.status_code != 429:
-                break
-            time.sleep(5 * (attempt + 1))
-        if reply.status_code != 200:
-            print(f"No prices for {symbol}, skipped")
-            continue
-        data = reply.json()["chart"]["result"][0]
-        prices = pd.DataFrame(data["indicators"]["quote"][0])
-        prices["adjclose"] = data["indicators"]["adjclose"][0]["adjclose"]
-        prices["date"] = [datetime.fromtimestamp(t + data["meta"]["gmtoffset"], UTC).date() for t in data["timestamp"]]
-        columns = ["date", "open", "high", "low", "close", "volume", "adjclose"]
-        prices.dropna()[columns].to_csv(os.path.join(folder, "prices", f"{symbol}.csv"), index=False)
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol.replace('.', '-')}"
+    for attempt in range(4):
+        reply = requests.get(url, params=period, headers=BROWSER, timeout=30)
+        if reply.status_code != 429:
+            break
+        time.sleep(5 * (attempt + 1))
+    if reply.status_code != 200:
+        print(f"No prices for {symbol}, skipped")
+        return
+    data = reply.json()["chart"]["result"][0]
+    if "timestamp" not in data:
+        print(f"No prices for {symbol}, skipped")
+        return
+    prices = pd.DataFrame(data["indicators"]["quote"][0])
+    prices["adjclose"] = data["indicators"]["adjclose"][0]["adjclose"]
+    prices["date"] = [datetime.fromtimestamp(t + data["meta"]["gmtoffset"], UTC).date() for t in data["timestamp"]]
+    columns = ["date", "open", "high", "low", "close", "volume", "adjclose"]
+    prices.dropna()[columns].to_csv(os.path.join(folder, "prices", f"{symbol}.csv"), index=False)
 
 
 if __name__ == "__main__":
