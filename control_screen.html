@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trading app control screen</title>
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#fff,#191919);--ink:light-dark(#191919,#efefef);--soft:light-dark(#5c5c5c,#a8a8a8);
+--plane:light-dark(#eeeeeb,#262625);--line:light-dark(#dcdcd8,#3a3a39);
+--up:light-dark(#257de0,#338ced);--down:light-dark(#dc3c3d,#eb6263)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+.band{padding:clamp(24px,3.5vw,44px) max(16px,calc((100% - 1120px)/2))}
+.plane{background:var(--plane)}
+[hidden]{display:none!important}
+p{margin:0;max-width:68ch}.soft{color:var(--soft)}
+h1{font-size:clamp(32px,5vw,46px);line-height:1.1;font-weight:600;letter-spacing:-.02em;margin:0 0 10px}
+h2{font-size:16px;font-weight:500;color:var(--soft);margin:0 0 4px}
+nav.band{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24px;padding-block:14px;border-bottom:1px solid var(--line)}
+nav b{font-weight:600}a{color:inherit}
+.warn.band{background:#ffe600;color:#191919;padding-block:14px}.warn p{max-width:none}
+#top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:24px 40px}
+#top>div{flex:1 1 440px}
+button{font:inherit;font-size:18px;font-weight:600;min-height:56px;min-width:190px;padding:10px 28px;border:2px solid var(--ink);border-radius:8px;background:var(--ink);color:var(--bg);cursor:pointer}
+button.quiet{background:var(--bg);color:var(--ink)}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--up);outline-offset:2px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:36px 48px}
+.big{font-size:28px;line-height:1.25;font-weight:600;margin-bottom:4px}
+.meter{height:12px;border-radius:6px;background:var(--line);overflow:hidden;margin:10px 0 8px;max-width:440px}
+.meter i{display:block;height:100%;background:var(--up)}.meter.hit i{background:var(--down)}
+#next{border-left:4px solid var(--up);padding-left:16px}
+pre{margin:14px 0 0;padding:16px;background:var(--bg);border:1px solid var(--line);border-radius:6px;font:14px/1.6 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:340px;overflow:auto}
+summary{cursor:pointer;font-weight:600}
+@media(max-width:760px){.grid{grid-template-columns:minmax(0,1fr)}button{width:100%}}
+</style>
+</head>
+<body>
+<nav class="band"><b>Trading app, paper money only</b><a href="/results">Trades and results</a></nav>
+<div id="warn" class="band warn" role="alert" hidden><p id="warning"></p></div>
+<main>
+<section class="band" id="top">
+  <div aria-live="polite"><h1 id="state">Checking…</h1><p id="about"></p></div>
+  <button id="go" disabled>Start</button>
+</section>
+<section class="band plane" id="nextband" hidden><div id="next"><h2 id="nexthead"></h2><p class="big" id="nextwhat"></p><p class="soft" id="nextwhen"></p></div></section>
+<section class="band" id="loading"><p class="soft">Getting your account figures from Alpaca…</p></section>
+<section class="band" id="figures" hidden>
+  <div class="grid">
+    <div><h2>Account value</h2><p class="big" id="equity"></p><p class="soft" id="cash"></p></div>
+    <div><h2>Holding now</h2><p class="big" id="hold"></p><p class="soft" id="holdmore"></p></div>
+    <div id="trendbox"><h2>Trend signal</h2><p class="big" id="trend"></p><p class="soft" id="trendmore"></p></div>
+    <div><h2>Loss limit</h2><p class="big" id="limit"></p><div class="meter" id="meter" role="img"><i></i></div><p class="soft" id="limitmore"></p></div>
+  </div>
+  <p class="soft" id="asof" style="margin-top:32px"></p>
+</section>
+<section class="band plane"><details id="log"><summary>What the app has been doing</summary><pre id="lines" tabindex="0"></pre></details></section>
+</main>
+<script>
+{
+const TOKEN = '__TOKEN__';
+const $ = id => document.getElementById(id);
+const put = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
+const cash = n => (n < 0 ? '−' : '') + '$' + Math.abs(n).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const pct = n => (n * 100).toFixed(1) + '%';
+const clock = s => new Date(s).toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit'});
+const day = s => new Date(s).toDateString() === new Date().toDateString() ? 'today' : new Date(s).toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long'});
+const when = s => day(s) + ' at ' + clock(s);
+let session = null, state = null, problem = '', lost = false, sending = false;
+
+const WORDS = {
+  stopped: ['The app is stopped', 'It will not trade or check the loss limit until you start it. Anything it already holds stays in the account.'],
+  starting: ['Starting…', 'This can take up to a minute.'],
+  running: ['The app is running', ''],
+  stopping: ['Stopping…', 'It finishes what it is doing first, so this can take a moment.'],
+  failed: ['The app stopped because of a problem', '“What the app has been doing” below shows what happened. Press Start to try again.'],
+};
+
+function warn(account) {
+  const text = lost ? 'This control screen has been closed, so what you see here is old. If the app was running, it still is. Double-click “Open control screen” to come back.'
+    : problem || (account && account.no_keys ? 'Your Alpaca paper keys are missing from the .env file, so the app can’t start and there are no figures to show.' : account && account.problem) || '';
+  $('warn').hidden = !text; put('warning', text);
+}
+
+function drawApp(app) {
+  state = app.state;
+  const [title, about] = WORDS[state];
+  let more = about;
+  if (state === 'running') {
+    const quiet = app.last_check && Date.now() - new Date(app.last_check) > 180000;
+    more = quiet ? `It last checked the time ${when(app.last_check)}. It may be busy, or the computer may have been asleep.`
+      : `Running since ${app.started ? when(app.started) : 'just now'}. You can close this screen and it carries on. Keep the computer on and awake, and press Start again after a restart.`;
+  }
+  put('state', title); put('about', more);
+  const on = state === 'running' || state === 'stopping';
+  put('go', on ? 'Stop the app' : 'Start the app');
+  $('go').className = on ? 'quiet' : '';
+  $('go').disabled = sending || lost || state === 'starting' || state === 'stopping';
+}
+
+function drawAccount(a, s) {
+  const ready = a.equity !== undefined, on = state === 'running';
+  $('loading').hidden = ready || !!a.problem || !!a.no_keys;
+  $('figures').hidden = !ready;
+  $('nextband').hidden = !ready || (!a.plan && !a.next);
+  if (!ready) return;
+  put('nexthead', on ? 'At its next check, the app would' : 'If you start the app, at its next check it would');
+  put('nextwhat', a.plan || 'Look for stocks that opened much higher or lower, and may trade them.');
+  put('nextwhen', a.next ? `Next check: ${when(a.next.at)}, your time.` : 'No market days found in the next 10 days.');
+  put('equity', cash(a.equity)); put('cash', `${cash(a.cash)} of it is cash. The US market is ${a.market_open ? 'open' : 'closed'} now.`);
+
+  const ours = a.holdings.filter(h => h.ours), others = a.holdings.filter(h => !h.ours);
+  const name = h => `${h.shares.toLocaleString('en-US')} ${h.symbol}`;
+  put('hold', ours.length ? ours.map(name).join(', ') : 'Cash only');
+  put('holdmore', (ours.length ? ours.map(h => `${h.symbol}: worth ${cash(h.value)}, bought at ${cash(h.paid)} each, ${h.so_far >= 0 ? 'up' : 'down'} ${cash(Math.abs(h.so_far))} so far.`).join(' ')
+    : s.strategy === 'slow_trend' ? `The app isn’t holding ${s.symbol}, its S&P 500 fund.` : 'No stocks are held.')
+    + (others.length ? ` Also in the account, and left alone by the app: ${others.map(name).join(', ')}.` : ''));
+
+  $('trendbox').hidden = s.strategy !== 'slow_trend';
+  const t = a.signal;
+  if (t) {
+    const month = new Date(t.month_end + 'T12:00').toLocaleDateString('en-GB', {month: 'long', year: 'numeric'});
+    put('trend', t.hold ? `Up: hold ${s.symbol}` : 'Not up: hold cash');
+    put('trendmore', `${s.symbol} ended ${month} at ${cash(t.price)}, ${t.price > t.average ? 'above' : t.price < t.average ? 'below' : 'level with'} its ${s.months}-month average of ${cash(t.average)}. Both include dividends. It is judged again after each month ends.`);
+  } else { put('trend', 'Not available'); put('trendmore', 'The past prices couldn’t be read. This screen will keep trying.'); }
+
+  put('asof', `Figures from ${when(a.as_of)}, your time. They update every minute.`);
+
+  const l = a.limit;
+  $('meter').hidden = !!l.unreadable;
+  if (l.unreadable) { put('limit', 'Can’t be checked'); put('limitmore', `${l.file} is damaged, so the app won’t buy. Delete that file to start measuring from today’s value.`); return; }
+  put('limit', l.hit ? 'Reached' : `${pct(l.drop)} down, limit ${Math.round(l.limit * 100)}%`);
+  $('meter').className = 'meter' + (l.hit ? ' hit' : '');
+  $('meter').firstElementChild.style.width = Math.min(100, l.drop / l.limit * 100) + '%';
+  $('meter').setAttribute('aria-label', `${pct(l.drop)} of a ${Math.round(l.limit * 100)}% limit`);
+  const act = s.strategy === 'slow_trend' ? 'sells and stops buying' : 'stops opening new trades';
+  put('limitmore', `Highest value ${cash(l.peak)}. The app ${act} at ${cash(l.sell_at)} or less. It only checks once each market day while running, so losses can go past this.`
+    + (l.hit ? ` To resume, review the losses, then delete ${l.file}.` : ''));
+}
+
+async function look() {
+  let s;
+  try {
+    const reply = await fetch('/api/status', {cache: 'no-store'});
+    s = await reply.json();
+  } catch { lost = true; $('go').disabled = true; warn(); return; }
+  if (session && session !== s.session) { location.reload(); return; }
+  session = s.session; lost = false;
+  drawApp(s.app); drawAccount(s.account, s); warn(s.account);
+  const text = s.activity.join('\n') || 'Nothing yet. Notes appear here once the app has been started from this screen.';
+  const box = $('lines'), end = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
+  if (box.textContent !== text) { box.textContent = text; if (end) box.scrollTop = box.scrollHeight; }
+  if (state === 'failed') $('log').open = true;
+}
+
+$('go').addEventListener('click', async () => {
+  const path = state === 'running' ? '/api/stop' : '/api/start';
+  sending = true; problem = ''; $('go').disabled = true;
+  try {
+    const reply = await (await fetch(path, {method: 'POST', headers: {'X-Token': TOKEN}})).json();
+    problem = reply.problem || '';
+  } catch { problem = ''; }
+  sending = false; look();
+});
+look(); setInterval(look, 2000);
+}
+</script>
+</body>
+</html>

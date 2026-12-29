@@ -166,7 +166,7 @@ def test_no_trades_if_todays_count_is_unknown(morning, monkeypatch):
 def run_day(monkeypatch):
     """Call run_day(day, close) to play a whole day through the scheduler and
     list what ran and when. close=None means the market is shut."""
-    def play(day, close, lookup_fails=lambda now: False):
+    def play(day, close, lookup_fails=lambda now: False, strategy="gaps"):
         clock, ran = {}, []
 
         def get_calendar(filters=None):
@@ -180,7 +180,7 @@ def run_day(monkeypatch):
                             lambda: SimpleNamespace(get_calendar=get_calendar))
         monkeypatch.setattr(scheduler, "_SCHEDULE", [
             (*row[:-1], lambda label=row[-2]: ran.append((f"{clock['now']:%H:%M}", label)))
-            for row in scheduler._SCHEDULE])
+            for row in scheduler._SCHEDULES[strategy]])
 
         schedule = scheduler.DailySchedule()
         now = datetime(day.year, day.month, day.day, tzinfo=ET)
@@ -222,3 +222,22 @@ def test_unknown_hours_block_new_trades_but_still_close_old_ones(run_day):
 def test_brief_outage_recovers(run_day):
     ran = run_day(date(2026, 12, 15), "16:00", lookup_fails=lambda now: now.hour < 9)
     assert [label for _, label in ran] == ["MORNING SCAN", "FLATTEN POSITIONS", "END OF DAY"]
+
+
+# ---------------------------------------------------------------------------
+# The slow trend schedule
+# ---------------------------------------------------------------------------
+
+def test_slow_trend_never_scans_for_gaps_or_sells_everything(run_day):
+    assert run_day(date(2026, 12, 15), "16:00", strategy="slow_trend") == [
+        ("15:50", "SLOW TREND CHECK"), ("16:05", "END OF DAY")]
+
+
+def test_slow_trend_follows_an_early_close(run_day):
+    assert run_day(date(2026, 12, 24), "13:00", strategy="slow_trend") == [
+        ("12:50", "SLOW TREND CHECK"), ("13:05", "END OF DAY")]
+
+
+def test_slow_trend_does_not_trade_if_market_hours_are_unknown(run_day):
+    assert run_day(date(2026, 12, 15), "16:00", lookup_fails=lambda now: True, strategy="slow_trend") == [
+        ("16:05", "END OF DAY")]
