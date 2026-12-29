@@ -28,6 +28,7 @@ button:disabled{opacity:.5;cursor:default}
 :focus-visible{outline:3px solid var(--up);outline-offset:2px}
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:36px 48px}
 .big{font-size:28px;line-height:1.25;font-weight:600;margin-bottom:4px}
+.wide{grid-column:1/-1}
 .meter{height:12px;border-radius:6px;background:var(--line);overflow:hidden;margin:10px 0 8px;max-width:440px}
 .meter i{display:block;height:100%;background:var(--up)}.meter.hit i{background:var(--down)}
 #next{border-left:4px solid var(--up);padding-left:16px}
@@ -52,6 +53,7 @@ summary{cursor:pointer;font-weight:600}
     <div><h2>Holding now</h2><p class="big" id="hold"></p><p class="soft" id="holdmore"></p></div>
     <div id="trendbox"><h2>Trend signal</h2><p class="big" id="trend"></p><p class="soft" id="trendmore"></p></div>
     <div><h2>Loss limit</h2><p class="big" id="limit"></p><div class="meter" id="meter" role="img"><i></i></div><p class="soft" id="limitmore"></p></div>
+    <div id="comparebox" class="wide" hidden><h2>Compared with just holding the S&amp;P 500 fund</h2><p class="big" id="compare"></p><p class="soft" id="comparemore"></p></div>
   </div>
   <p class="soft" id="asof" style="margin-top:32px"></p>
 </section>
@@ -127,6 +129,7 @@ function drawAccount(a, s) {
 
   put('asof', `Figures from ${when(a.as_of)}, your time. They update every minute.`);
 
+  drawCompare(a.compare, a, s);
   const l = a.limit;
   $('meter').hidden = !!l.unreadable;
   if (l.unreadable) { put('limit', 'Can’t be checked'); put('limitmore', `${l.file} is damaged, so the app won’t buy. Delete that file to start measuring from today’s value.`); return; }
@@ -137,6 +140,20 @@ function drawAccount(a, s) {
   const act = s.strategy === 'slow_trend' ? 'sells and stops buying' : 'stops opening new trades';
   put('limitmore', `Highest value ${cash(l.peak)}. The app ${act} at ${cash(l.sell_at)} or less. It only checks once each market day while running, so losses can go past this.`
     + (l.hit ? ` To resume, review the losses, then delete ${l.file}.` : ''));
+}
+
+function drawCompare(c, a, s) {
+  $('comparebox').hidden = !c;
+  if (!c) return;
+  if (c.problem) { put('compare', 'Not available'); put('comparemore', 'The saved trades or the latest price couldn’t be read. This screen will keep trying.'); return; }
+  const r = c.result;
+  if (!r) { put('compare', 'Not started yet'); put('comparemore', `This starts when the app’s first buy of ${s.symbol} has gone through.`); return; }
+  const gap = r.account - r.fund, change = n => (n < 0 ? 'down ' : 'up ') + (Math.abs(n) * 100).toFixed(2) + '%';
+  put('compare', Math.abs(gap) < 0.005 ? 'Level' : `${cash(Math.abs(gap))} ${gap > 0 ? 'ahead' : 'behind'}`);
+  const since = new Date(r.since + 'T12:00').toLocaleDateString('en-GB', {day: 'numeric', month: 'long', year: 'numeric'});
+  put('comparemore', `Since the app’s first buy on ${since}, your account is ${change(r.account_change)}, at ${cash(r.account)}. The same ${cash(r.start)} put into ${s.symbol} then and left alone would be ${change(r.fund_change)}, at ${cash(r.fund)}. `
+    + 'The two stay close while the app holds the fund, and drift apart when it moves to cash. Dividends are left out of both, because Alpaca’s paper accounts don’t pay them. That slightly flatters the app whenever it is in cash.'
+    + (a.holdings.some(h => !h.ours) ? ' Your account’s figure also includes the other things it holds.' : ''));
 }
 
 async function look() {

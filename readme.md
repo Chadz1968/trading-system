@@ -73,6 +73,7 @@ On Windows, double-click **Open control screen.bat**. On other computers, run `p
 
 - **Start and stop the app.** It keeps running if you close the page or its window. It stops when you press Stop or the computer shuts down, so press Start again after a restart. The computer must be on and awake at the time of the daily check.
 - **See** the account value, what it holds, the trend signal, how close the loss limit is, and what it would do at its next check.
+- **Compare** the account with putting the same money into SPY at the app's first buy and leaving it there. Dividends are left out of both, because Alpaca's paper accounts don't pay them.
 - **Open your trades and results,** always up to date.
 
 Good to know:

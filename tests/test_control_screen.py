@@ -88,6 +88,52 @@ def test_next_check_skips_finished_days(monkeypatch):
     assert screen.next_check(client, at(17)) == {"at": "2027-01-04T15:50:00-05:00", "new_month": True}
 
 
+# --- Compared with just holding the fund -------------------------------------
+
+def trade(**more):
+    return {"strategy": "slow_trend", "date": "2026-12-29", "outcome": "open", "entry_price": 501.0,
+            "pnl": None, "account_value": 100_000.0, **more}
+
+
+def held(shares, paid, now):
+    return SimpleNamespace(avg_entry_price=str(paid), current_price=str(now), unrealized_pl=str(shares * (now - paid)))
+
+
+def no_price():
+    pytest.fail("asked for a price it already had")
+
+
+def test_compare_while_holding_uses_the_real_buying_price():
+    # 196 shares at $500 leaves $2,000 in cash. The fund then falls 10%.
+    found = screen.compare([trade()], 90_200.0, held(196, 500, 450), no_price)
+    assert found["fund"] == pytest.approx(90_000)
+    assert found["account_change"] == pytest.approx(-0.098)
+    assert found["fund_change"] == pytest.approx(-0.10)
+
+
+def test_compare_after_moving_to_cash_keeps_following_the_fund():
+    sold = trade(outcome="loss", entry_price=500.0, pnl=-9_800.0)
+    found = screen.compare([sold], 90_200.0, None, lambda: 400.0)
+    assert found["fund"] == pytest.approx(80_000) and found["account"] == 90_200.0
+
+
+def test_compare_works_out_the_start_for_a_buy_made_before_it_was_saved():
+    old = trade()
+    del old["account_value"]
+    assert screen.compare([old], 90_200.0, held(196, 500, 450), no_price)["start"] == pytest.approx(100_000)
+    sold = {**old, "outcome": "loss", "entry_price": 500.0, "pnl": -9_800.0}
+    again = trade(entry_price=410.0)    # a second buy: 200 shares at $400, now $420
+    found = screen.compare([sold, again], 94_200.0, held(200, 400, 420), no_price)
+    assert found["start"] == pytest.approx(100_000) and found["fund"] == pytest.approx(84_000)
+
+
+def test_compare_waits_for_the_first_buy():
+    gap_trade = {"date": "2026-04-21", "outcome": "win", "entry_price": 10.0, "pnl": 5.0}
+    assert screen.compare([], 100_000.0, None, no_price) is None
+    assert screen.compare([gap_trade], 100_000.0, None, no_price) is None
+    assert screen.compare([trade()], 100_000.0, None, no_price) is None
+
+
 # --- Safety -----------------------------------------------------------------
 
 def test_only_starts_with_paper_money_and_keys(monkeypatch):

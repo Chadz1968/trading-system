@@ -192,6 +192,40 @@ def plan(held: float, signal: dict | None, limit: dict, waiting: bool, check: di
     return text
 
 
+def compare(trades: list[dict], equity: float, position, latest_price) -> dict | None:
+    """
+    The account against putting the same money in the fund at the app's first buy
+    and never selling. None until that first buy has gone through.
+
+    Both start at the same moment and price. Dividends are left out of both,
+    because Alpaca's paper accounts don't pay them.
+    """
+    ours = [t for t in trades if t.get("strategy") == "slow_trend"]
+    if not ours:
+        return None
+    first = ours[0]
+    still_open = first["outcome"] == "open"
+    if still_open and position is None:
+        return None     # not bought yet, or sold today and not recorded yet
+    # The log holds an estimate until the end of the day. Alpaca has the real price.
+    start_price = float(position.avg_entry_price) if still_open else first["entry_price"]
+
+    start_value = first.get("account_value")
+    if start_value is None:
+        # Bought before the app saved this, so take the app's own results back off.
+        if any(t.get("pnl") is None for t in ours if t["outcome"] != "open"):
+            return None
+        start_value = equity - sum(t["pnl"] for t in ours if t["outcome"] != "open")
+        if position is not None:
+            start_value -= float(position.unrealized_pl or 0)
+
+    # While the app holds the fund, use the price Alpaca values the account with.
+    price = float(position.current_price) if position is not None else latest_price()
+    fund = start_value * price / start_price
+    return {"since": first["date"], "start": start_value, "account": equity, "fund": fund,
+            "account_change": equity / start_value - 1, "fund_change": price / start_price - 1}
+
+
 class Figures:
     """Remembers the latest figures and fetches new ones without holding up the page."""
 
@@ -256,7 +290,16 @@ class Figures:
             "signal": signal,
             "next": check,
             "plan": plan(held, signal, limit, waiting, check) if slow else None,
+            "compare": self.comparison(equity, positions) if slow else None,
         }
+
+    def comparison(self, equity: float, positions: list) -> dict:
+        position = next((p for p in positions if p.symbol == config.TREND_SYMBOL), None)
+        try:
+            trades = dashboard.load_records(HERE / dashboard.TRADE_LOG)
+            return {"result": compare(trades, equity, position, slow_trend_agent._latest_price)}
+        except Exception:
+            return {"problem": True}    # the other figures are still worth showing
 
     def trend(self, today) -> dict | None:
         """The trend only changes once a month, so work it out once a day."""

@@ -176,6 +176,7 @@ def _buy(client, equity: float, signal: dict) -> str:
         "side": "buy",
         "shares": shares,
         "entry_price": price,   # replaced by the real price in close_day()
+        "account_value": equity,   # before buying, so results can be compared with just holding
         "trend_price": round(signal["price"], 2),
         "trend_average": round(signal["average"], 2),
         "order_id": str(order.id),
