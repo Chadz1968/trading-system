@@ -7,3 +7,4 @@ venv/
 trade_log.json
 trade_log.csv
 *.log
+catalyst-data/
