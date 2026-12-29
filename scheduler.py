@@ -1,38 +1,50 @@
 """
-Scheduler: Automatically fires the trading pipeline on US market weekdays.
+Scheduler: Automatically fires the trading pipeline on US market days.
 
 Keep this process running during the trading day. It checks the time every
 30 seconds and fires each pipeline stage once per day at the right moment.
 
+Each day it asks Alpaca for the market's opening and closing times. It does
+nothing on market holidays, and runs the closing stages earlier on the few days
+the market shuts early (13:00 ET).
+
 All internal logic uses US Eastern Time (ET) so it self-corrects for DST on
 both sides of the Atlantic — no manual time adjustments needed when clocks change.
 
-Schedule (ET → approximate UK time shown at startup):
-  09:31 ET  — morning scan + order placement
-  15:55 ET  — flatten all open positions before close
-  16:05 ET  — end-of-day reflector + post-mortem
+Schedule on a normal 09:30–16:00 ET day (UK times are shown at startup):
+  09:31 ET  — 1 minute after opening: morning scan + order placement
+  15:55 ET  — 5 minutes before closing: flatten all open positions
+  16:05 ET  — 5 minutes after closing: end-of-day reflector + post-mortem
 
 Run with:
     python scheduler.py
 
-Stop with Ctrl+C.  Safe to restart at any point — already-fired stages for the
-current day are tracked in memory and won't re-fire.
+Stop with Ctrl+C. Finished stages are only remembered while this is running, so
+restarting within a few minutes of a stage can run it again. The morning scan
+still respects the daily trade cap if that happens.
 """
 
 import time
 import zoneinfo
-from datetime import datetime
+from datetime import date, datetime, timedelta
+
+from alpaca.trading.requests import GetCalendarRequest
 
 import main as trading_main
+from config import get_trading_client
 
 _ET = zoneinfo.ZoneInfo("America/New_York")
 _UK = zoneinfo.ZoneInfo("Europe/London")
 
-# (ET hour, ET minute, window_minutes, label, function)
-_SCHEDULE: list[tuple[int, int, int, str, callable]] = [
-    (9,  31, 5, "MORNING SCAN",        trading_main.morning_run),
-    (15, 55, 4, "FLATTEN POSITIONS",   trading_main.flatten_run),
-    (16,  5, 10, "END OF DAY",         trading_main.eod_run),
+MORNING = "MORNING SCAN"
+FLATTEN = "FLATTEN POSITIONS"
+END_OF_DAY = "END OF DAY"
+
+# (measured from, offset in minutes, window in minutes, label, function)
+_SCHEDULE: list[tuple[str, int, int, str, callable]] = [
+    ("open",   1,  5, MORNING,    trading_main.morning_run),
+    ("close", -5,  4, FLATTEN,    trading_main.flatten_run),
+    ("close",  5, 10, END_OF_DAY, trading_main.eod_run),
 ]
 
 
@@ -50,8 +62,67 @@ def _fmt_time() -> str:
     return f"{et.strftime('%H:%M ET')}  /  {uk.strftime('%H:%M %Z')}"
 
 
-def _is_weekday() -> bool:
-    return _now_et().weekday() < 5  # Mon–Fri; US holidays not filtered
+def _market_hours(day: date) -> tuple[datetime, datetime] | None:
+    """Return the market's (open, close) in ET, or None if it is shut all day."""
+    if day.weekday() >= 5:
+        return None
+    # Alpaca's calendar lists trading days only, so a holiday is simply missing.
+    days = get_trading_client().get_calendar(GetCalendarRequest(start=day, end=day))
+    for d in days:
+        if d.date == day:
+            return d.open.replace(tzinfo=_ET), d.close.replace(tzinfo=_ET)
+    return None
+
+
+def _stages(hours: tuple[datetime, datetime]) -> list[tuple[datetime, datetime, str, callable]]:
+    """Turn market hours into (start, end of window, label, function) for each stage."""
+    base = dict(zip(("open", "close"), hours))
+    stages = []
+    for anchor, offset, window, label, fn in _SCHEDULE:
+        start = base[anchor] + timedelta(minutes=offset)
+        stages.append((start, start + timedelta(minutes=window), label, fn))
+    return stages
+
+
+class DailySchedule:
+    """Looks up each day's market hours once and fires each stage once."""
+
+    def __init__(self):
+        self.fired: set[tuple[date, str]] = set()
+        self.known_hours: dict[date, tuple[datetime, datetime] | None] = {}
+        self.warned: set[date] = set()
+
+    def stages_for(self, day: date) -> list[tuple[datetime, datetime, str, callable]]:
+        if day not in self.known_hours:
+            try:
+                self.known_hours[day] = _market_hours(day)
+            except Exception as exc:
+                # Don't open trades without knowing the market is open, but still
+                # close any at the usual time. The lookup is retried every check.
+                if day not in self.warned:
+                    self.warned.add(day)
+                    print(f"[Scheduler] Can't get market hours, so no new trades until I can: {exc}")
+                usual = (datetime(day.year, day.month, day.day, 9, 30, tzinfo=_ET),
+                         datetime(day.year, day.month, day.day, 16, 0, tzinfo=_ET))
+                return [s for s in _stages(usual) if s[2] != MORNING]
+            if self.known_hours[day] is None:
+                print(f"[Scheduler] US market is closed on {day:%A %d %b %Y}. Nothing to run.")
+        hours = self.known_hours[day]
+        return _stages(hours) if hours else []
+
+    def run_due(self, now: datetime) -> None:
+        """Run any stage whose time window includes `now` and hasn't run yet."""
+        today = now.date()
+        for start, end, label, fn in self.stages_for(today):
+            if start <= now < end and (today, label) not in self.fired:
+                self.fired.add((today, label))
+                print(f"\n{'='*60}")
+                print(f"  {_fmt_time()}  —  {label}")
+                print(f"{'='*60}")
+                try:
+                    fn()
+                except Exception as exc:
+                    print(f"[Scheduler] ERROR in {label}: {exc}")
 
 
 def main() -> None:
@@ -64,38 +135,18 @@ def main() -> None:
     print(f"  Current ET:  {et.strftime('%H:%M')}")
     print(f"  Current UK:  {uk.strftime('%H:%M %Z')}")
     print()
-    print("  Daily schedule (ET → UK approximate):")
-    for h, m, _, label, _ in _SCHEDULE:
-        trigger_et = et.replace(hour=h, minute=m, second=0, microsecond=0)
-        trigger_uk = trigger_et.astimezone(_UK)
-        print(f"    {h:02d}:{m:02d} ET  ({trigger_uk.strftime('%H:%M %Z')})  —  {label}")
+
+    schedule = DailySchedule()
+    stages = schedule.stages_for(et.date())
+    if stages:
+        print("  Today's schedule:")
+        for start, _, label, _ in stages:
+            print(f"    {start:%H:%M} ET  ({start.astimezone(_UK):%H:%M %Z})  —  {label}")
     print()
     print("  Press Ctrl+C to stop.\n")
 
-    fired: set[str] = set()
-
     while True:
-        now = _now_et()
-        today = now.strftime("%Y-%m-%d")
-
-        if _is_weekday():
-            hhmm = now.hour * 100 + now.minute
-
-            for h, m, window, label, fn in _SCHEDULE:
-                trigger_hhmm = h * 100 + m
-                end_hhmm     = trigger_hhmm + window
-                key          = f"{today}-{label}"
-
-                if trigger_hhmm <= hhmm < end_hhmm and key not in fired:
-                    fired.add(key)
-                    print(f"\n{'='*60}")
-                    print(f"  {_fmt_time()}  —  {label}")
-                    print(f"{'='*60}")
-                    try:
-                        fn()
-                    except Exception as exc:
-                        print(f"[Scheduler] ERROR in {label}: {exc}")
-
+        schedule.run_due(_now_et())
         time.sleep(30)
 
 
