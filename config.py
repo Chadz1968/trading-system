@@ -13,7 +13,7 @@ TRADING_MODE = "paper"
 GAP_THRESHOLD = 0.02        # 2% minimum gap to qualify
 MAX_TRADES_PER_DAY = 5      # filter agent cap
 RISK_PER_TRADE = 0.01       # 1% of account per trade
-MAX_DRAWDOWN = 0.05         # 5% total account drawdown stop
+MAX_DRAWDOWN = 0.05         # stop trading 5% below the account's highest value
 
 
 def get_trading_client():

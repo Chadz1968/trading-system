@@ -6,4 +6,5 @@ venv/
 .venv/
 trade_log.json
 trade_log.csv
+peak_equity.json
 *.log
