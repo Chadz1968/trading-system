@@ -8,10 +8,11 @@ Daily summaries are appended to daily_summaries.json.
 
 import json
 import os
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
-from alpaca.trading.requests import GetOrdersRequest
-from alpaca.trading.enums import QueryOrderStatus
+from alpaca.trading.client import TradingClient
+from alpaca.trading.requests import GetOrderByIdRequest, GetOrdersRequest
+from alpaca.trading.enums import OrderSide, OrderStatus, OrderType, QueryOrderStatus
 from openai import OpenAI
 
 from config import get_trading_client, OPENAI_KEY
@@ -105,7 +106,7 @@ def _fetch_exit_fills(client: TradingClient, open_trades: list[dict]) -> dict[st
 
     fills_by_symbol: dict[str, list] = {}
     for o in all_orders:
-        if str(o.status) == "filled" and o.filled_avg_price:
+        if o.status == OrderStatus.FILLED and o.filled_avg_price:
             fills_by_symbol.setdefault(o.symbol, []).append(o)
 
     for trade in open_trades:
@@ -115,11 +116,12 @@ def _fetch_exit_fills(client: TradingClient, open_trades: list[dict]) -> dict[st
 
         # --- Primary: check bracket child legs ---
         try:
-            parent = client.get_order_by_id(parent_id)
+            parent = client.get_order_by_id(
+                parent_id, filter=GetOrderByIdRequest(nested=True)   # nested=True includes the exit legs
+            )
             for leg in (parent.legs or []):
-                if str(leg.status) == "filled" and leg.filled_avg_price:
-                    order_type = str(leg.order_type).lower()
-                    reason = "stop" if "stop" in order_type else "target"
+                if leg.status == OrderStatus.FILLED and leg.filled_avg_price:
+                    reason = "target" if leg.type == OrderType.LIMIT else "stop"
                     results[parent_id] = (float(leg.filled_avg_price), reason)
                     break
             if parent_id in results:
@@ -128,9 +130,12 @@ def _fetch_exit_fills(client: TradingClient, open_trades: list[dict]) -> dict[st
             print(f"[Reflector] Could not fetch parent order {parent_id}: {e}")
 
         # --- Fallback: flatten — look for opposite-side market fill ---
-        opposite_side = "sell" if trade["side"] == "buy" else "buy"
+        # Only count orders sent after this trade was logged, so an older order in
+        # the same stock isn't mistaken for this exit. Log timestamps are UTC.
+        opposite_side = OrderSide.SELL if trade["side"] == "buy" else OrderSide.BUY
+        logged_at = datetime.fromisoformat(trade["timestamp"]).replace(tzinfo=timezone.utc)
         for o in fills_by_symbol.get(trade["symbol"], []):
-            if str(o.side).lower() == opposite_side and str(o.order_type).lower() == "market":
+            if o.side == opposite_side and o.type == OrderType.MARKET and o.submitted_at > logged_at:
                 results[parent_id] = (float(o.filled_avg_price), "flatten")
                 break
 

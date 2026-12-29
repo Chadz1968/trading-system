@@ -3,8 +3,8 @@ Filter Agent: Validates technical quality of gap candidates and
 enforces a daily trade-count cap to prevent over-trading.
 
 Checks:
-  - Volume is at least 1.5x the 20-day average (confirms genuine interest)
-  - RSI(14) is not in extreme overbought/oversold territory (40-80 for longs, 20-60 for shorts)
+  - Yesterday's volume was at least 1.5x the 20-day average before it
+  - RSI(14) is not extreme (rejects longs above 80 and shorts below 20)
   - Daily trade count has not hit MAX_TRADES_PER_DAY
 """
 
@@ -32,14 +32,19 @@ def _compute_rsi(closes: list[float], period: int = 14) -> float:
 
 
 def _get_technicals(symbol: str, client: StockHistoricalDataClient) -> dict:
-    """Fetch 30 days of daily bars and compute volume ratio and RSI."""
+    """
+    Compute volume ratio and RSI from finished trading days only.
+
+    Leaving today out is deliberate and matches backtest_engine.py: at 09:31
+    today has about a minute of volume, so it can't be compared with full days.
+    """
     today = date.today()
     start = today - timedelta(days=45)
     request = StockBarsRequest(
         symbol_or_symbols=symbol,
         timeframe=TimeFrame.Day,
         start=start,
-        end=today,
+        end=today,   # midnight UTC, so today's bar is not included
     )
     bars = client.get_stock_bars(request)[symbol]
     if not bars or len(bars) < 5:
@@ -49,8 +54,8 @@ def _get_technicals(symbol: str, client: StockHistoricalDataClient) -> dict:
     closes = [b.close for b in bars]
 
     avg_volume_20 = sum(volumes[-21:-1]) / 20 if len(volumes) >= 21 else sum(volumes[:-1]) / max(len(volumes) - 1, 1)
-    today_volume = volumes[-1]
-    volume_ratio = round(today_volume / avg_volume_20, 2) if avg_volume_20 > 0 else 0
+    latest_volume = volumes[-1]   # most recent finished day
+    volume_ratio = round(latest_volume / avg_volume_20, 2) if avg_volume_20 > 0 else 0
 
     rsi = _compute_rsi(closes)
     return {"volume_ratio": volume_ratio, "rsi": rsi}
