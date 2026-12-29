@@ -9,7 +9,7 @@ Build a self-improving, modular multi-agent system for S&P 500 day trading using
 - **Market:** S&P 500 Equities
 - **Edge:** Gap & Momentum — trade stocks with significant overnight gaps backed by news catalysts and volume confirmation
 - **Risk Parameters:**
-  - Max account drawdown: 5% total (hard stop — no trades if breached)
+  - Max account drawdown: 5% below its highest value (hard stop — no new trades until reset)
   - Risk per trade: 1% of account equity
   - Max trades per day: 5
 
@@ -63,10 +63,11 @@ Finder → Filter → Risk → Place Orders → Reflector Log
 ### Filter Agent (`filter_agent.py`)
 - Rejects if yesterday's volume < 1.5x the 20-day average before it
 - Rejects longs with RSI > 80 or shorts with RSI < 20
-- Stops passing new candidates once `MAX_TRADES_PER_DAY` is reached
+- Stops passing new candidates once `MAX_TRADES_PER_DAY` is reached, counting trades already sent to Alpaca today
 
 ### Risk Agent (`risk_agent.py`)
-- Checks account equity and triggers a **hard stop** if drawdown ≥ 5%
+- Checks account equity and triggers a **hard stop** if it is 5% or more below its highest value
+- Keeps that highest value in `peak_equity.json`, starting from the first run. To resume after a hard stop, review the losses, then delete the file
 - Sizes each position: `shares = floor((equity × 1%) / (entry × 2%))`
 - Sets stop price 2% from entry
 - Submits market orders via Alpaca paper trading
@@ -104,6 +105,12 @@ python main.py
 
 # End of day — reconcile fills and run post-mortem
 python main.py --eod
+
+# Or run every stage automatically on US market days
+python scheduler.py
+
+# Check the code with made-up data (needs: pip install pytest)
+python -m pytest tests
 ```
 
 ---

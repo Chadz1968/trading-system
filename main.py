@@ -15,7 +15,7 @@ import finder_agent
 import filter_agent
 import risk_agent
 import reflector_agent
-from config import get_trading_client
+from config import get_trading_client, MAX_TRADES_PER_DAY
 
 
 def morning_run():
@@ -23,14 +23,24 @@ def morning_run():
     print("  TRADING SYSTEM — MORNING RUN")
     print("=" * 60)
 
-    # 1. Find gap candidates
-    candidates = finder_agent.run()
+    # Count trades already sent today, so a second run can't go past the daily cap
+    try:
+        already_traded = risk_agent.symbols_traded_today()
+    except Exception as e:
+        print(f"[Main] Could not check today's trades, so placing none: {e}")
+        return
+    if len(already_traded) >= MAX_TRADES_PER_DAY:
+        print(f"[Main] Daily trade cap ({MAX_TRADES_PER_DAY}) already reached. Done.")
+        return
+
+    # 1. Find gap candidates, leaving out stocks already traded today
+    candidates = [c for c in finder_agent.run() if c["symbol"] not in already_traded]
     if not candidates:
         print("\n[Main] No gap candidates found. Done.")
         return
 
     # 2. Filter by technical quality
-    filtered = filter_agent.run(candidates)
+    filtered = filter_agent.run(candidates, trades_today=len(already_traded))
     if not filtered:
         print("\n[Main] No candidates survived filtering. Done.")
         return
