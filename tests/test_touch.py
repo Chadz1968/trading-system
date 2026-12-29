@@ -48,7 +48,7 @@ def test_a_close_well_below_is_a_break_and_ends_the_level():
 def test_rising_line_needs_a_higher_low():
     rising = path((0, 110), (30, 90), (40, 105), (55, 95), (65, 112), (80, 100), (95, 125), (160, 150))
     found = tt.find_touches(rising, "rising")
-    assert found and found[0]["slope"] == pytest.approx(5 / 25, rel=0.02) and abs(found[0]["position"] - 80) <= 2
+    assert found and found[0]["slope"] == pytest.approx(5 / 24) and abs(found[0]["position"] - 80) <= 2
     assert not tt.find_touches(path((0, 110), (30, 95), (40, 105), (55, 90), (65, 105), (80, 91), (160, 130)), "rising")
 
 
