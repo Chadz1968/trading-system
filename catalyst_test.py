@@ -283,13 +283,14 @@ def download(folder: str) -> None:
         download_prices(folder, symbol)
 
 
-def download_prices(folder: str, symbol: str) -> None:
+def download_prices(folder: str, symbol: str, start: date = date(2009, 1, 1), end: date = date(2026, 1, 1),
+                    name: str | None = None) -> None:
     import time
 
     import requests
 
     seconds = lambda d: int(datetime(d.year, d.month, d.day, tzinfo=UTC).timestamp())
-    period = {"period1": seconds(date(2009, 1, 1)), "period2": seconds(date(2026, 1, 1)), "interval": "1d"}
+    period = {"period1": seconds(start), "period2": seconds(end), "interval": "1d"}
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol.replace('.', '-')}"
     for attempt in range(4):
         reply = requests.get(url, params=period, headers=BROWSER, timeout=30)
@@ -307,7 +308,7 @@ def download_prices(folder: str, symbol: str) -> None:
     prices["adjclose"] = data["indicators"]["adjclose"][0]["adjclose"]
     prices["date"] = [datetime.fromtimestamp(t + data["meta"]["gmtoffset"], UTC).date() for t in data["timestamp"]]
     columns = ["date", "open", "high", "low", "close", "volume", "adjclose"]
-    prices.dropna()[columns].to_csv(os.path.join(folder, "prices", f"{symbol}.csv"), index=False)
+    prices.dropna()[columns].to_csv(os.path.join(folder, "prices", name or f"{symbol}.csv"), index=False)
 
 
 if __name__ == "__main__":
