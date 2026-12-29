@@ -53,7 +53,7 @@ def test_summary_is_used_when_the_trades_are_gone_and_the_latest_one_wins():
 def test_build_works_before_any_trade_and_never_mixes_in_the_examples(tmp_path):
     data = _page_data(dashboard.build(tmp_path).read_text(encoding="utf-8"))
     assert data["real"] == {"total": {"trades": 0, "wins": 0, "losses": 0, "unfinished": 0, "pnl": 0},
-                            "days": [], "trades": []}
+                            "days": [], "trades": [], "gaps": False, "trend": True}
     assert all(t["symbol"].startswith("DEMO-") for t in data["sample"]["trades"])
 
 
@@ -81,3 +81,24 @@ def test_a_slow_trend_holding_stays_open_and_counts_on_the_day_it_closes():
     sold = _trade(day="2026-01-05", pnl=300, strategy="slow_trend", exit_date="2026-12-09")
     day, = dashboard.build_view([sold], [], TODAY)["days"]
     assert (day["date"], day["pnl"]) == ("2026-12-09", 300)
+
+
+def test_gap_wording_shows_only_when_it_applies():
+    def shown(trades, strategy):
+        view = dashboard.build_view(trades, [], TODAY, strategy)
+        return view["gaps"], view["trend"]
+
+    old, new = _trade(pnl=5), _trade(pnl=5, strategy="slow_trend")
+    assert shown([], "slow_trend") == (False, True)
+    assert shown([new], "slow_trend") == (False, True)
+    assert shown([old, new], "slow_trend") == (True, True)
+    assert shown([old], "gaps") == (True, False)
+
+
+def test_the_example_matches_the_strategy():
+    views = {s: dashboard.build_view(*dashboard.sample_records(s), dashboard.SAMPLE_TODAY, s)
+             for s in ("slow_trend", "gaps")}
+    assert (views["slow_trend"]["gaps"], views["slow_trend"]["trend"]) == (False, True)
+    assert (views["gaps"]["gaps"], views["gaps"]["trend"]) == (True, False)
+    assert views["slow_trend"]["total"] == {"trades": 4, "wins": 2, "losses": 1, "unfinished": 1, "pnl": 7575}
+    assert views["slow_trend"]["trades"][0]["so_far"] == 2563
