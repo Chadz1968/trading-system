@@ -4,21 +4,54 @@ the 5% total account drawdown hard stop.
 
 For each approved candidate it:
   1. Pulls current account equity from Alpaca
-  2. Checks whether cumulative drawdown from peak equity would exceed MAX_DRAWDOWN
+  2. Stops if equity is MAX_DRAWDOWN or more below its highest recorded value
   3. Calculates share quantity using a fixed-stop model:
        stop_distance = today_open * STOP_PCT  (default 2% below open for longs)
        shares = floor((equity * RISK_PER_TRADE) / stop_distance)
   4. Returns a trade order dict ready for execution, or rejects if risk rules fail.
 """
 
+import json
 import math
-from alpaca.trading.requests import MarketOrderRequest, StopLossRequest, TakeProfitRequest
-from alpaca.trading.enums import OrderSide, OrderClass, TimeInForce
+import os
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from alpaca.trading.requests import GetOrdersRequest, MarketOrderRequest, StopLossRequest, TakeProfitRequest
+from alpaca.trading.client import TradingClient
+from alpaca.trading.enums import OrderSide, OrderClass, QueryOrderStatus, TimeInForce
 
 from config import get_trading_client, RISK_PER_TRADE, MAX_DRAWDOWN
 
 STOP_PCT    = 0.02  # stop placed 2% from entry
 TARGET_MULT = 2.0   # take-profit at 2:1 reward-to-risk (4% from entry)
+
+# Remembers the account's highest value between runs. Delete this file to start
+# measuring again from today's value, for example after a loss-limit stop.
+PEAK_FILE = Path(__file__).resolve().parent / "peak_equity.json"
+
+_ET = ZoneInfo("America/New_York")
+
+
+def symbols_traded_today() -> list[str]:
+    """
+    Return the symbol of every trade this app has sent to Alpaca today (ET).
+
+    Asks Alpaca rather than trade_log.json, so the count is right even if a
+    trade was sent but not logged. Only bracket orders count: every entry is
+    one, and the orders that close positions are not.
+    """
+    midnight = datetime.now(_ET).replace(hour=0, minute=0, second=0, microsecond=0)
+    orders = get_trading_client().get_orders(
+        filter=GetOrdersRequest(
+            status=QueryOrderStatus.ALL,
+            after=midnight,
+            limit=500,
+            nested=True,   # exit legs sit inside their entry, so aren't counted twice
+        )
+    )
+    return [o.symbol for o in orders if o.order_class == OrderClass.BRACKET]
 
 
 def _get_account(client: TradingClient) -> dict:
@@ -30,13 +63,32 @@ def _get_account(client: TradingClient) -> dict:
     }
 
 
-def _drawdown_ok(account: dict) -> tuple[bool, float]:
-    """Return (ok, current_drawdown_pct) vs last recorded equity high-water mark."""
-    equity = account["equity"]
-    # Use last_equity as a proxy for the previous session's equity (Alpaca field)
-    peak = max(equity, account["last_equity"])
-    drawdown = (peak - equity) / peak if peak > 0 else 0
-    return drawdown < MAX_DRAWDOWN, round(drawdown, 4)
+def _update_peak(account: dict) -> float:
+    """
+    Return the highest account value seen so far, saving it if it has risen.
+
+    An unreadable file raises an error, which stops trading. Starting again from
+    today's value instead would silently forget earlier losses.
+    """
+    saved = 0.0
+    if PEAK_FILE.exists():
+        try:
+            saved = float(json.loads(PEAK_FILE.read_text())["peak_equity"])
+        except (ValueError, KeyError, TypeError) as e:
+            raise RuntimeError(
+                f"Can't read {PEAK_FILE.name}, so the loss limit can't be checked. "
+                "Delete the file to start measuring from today's account value."
+            ) from e
+    else:
+        print("[Risk] No saved peak yet. Measuring the overall loss limit from now on.")
+
+    peak = max(saved, account["equity"], account["last_equity"])
+    if peak > saved:
+        # Write to a spare file first, so a crash can't leave a half-written one.
+        spare = PEAK_FILE.with_suffix(".tmp")
+        spare.write_text(json.dumps({"peak_equity": peak}))
+        os.replace(spare, PEAK_FILE)
+    return peak
 
 
 def _size_position(equity: float, entry_price: float, is_long: bool) -> tuple[int, float]:
@@ -66,11 +118,18 @@ def evaluate(candidates: list[dict]) -> list[dict]:
     account = _get_account(client)
     equity = account["equity"]
 
-    dd_ok, drawdown = _drawdown_ok(account)
-    print(f"[Risk] Equity=${equity:,.2f} | Drawdown={drawdown*100:.2f}% (limit {MAX_DRAWDOWN*100:.0f}%)")
+    peak = _update_peak(account)
+    drawdown = (peak - equity) / peak if peak > 0 else 0
+    print(
+        f"[Risk] Equity=${equity:,.2f} | {drawdown*100:.2f}% below peak of ${peak:,.2f} "
+        f"(limit {MAX_DRAWDOWN*100:g}%)"
+    )
 
-    if not dd_ok:
-        print(f"[Risk] HARD STOP — drawdown {drawdown*100:.2f}% exceeds {MAX_DRAWDOWN*100:.0f}%. No trades today.")
+    if drawdown >= MAX_DRAWDOWN:
+        print(
+            f"[Risk] HARD STOP — account is {drawdown*100:.2f}% below its peak. No new trades. "
+            f"To resume, review the losses, then delete {PEAK_FILE.name}."
+        )
         return []
 
     approved = []
