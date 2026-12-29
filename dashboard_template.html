@@ -90,7 +90,7 @@ td::before{content:attr(data-l);color:var(--soft);font-weight:400;text-align:lef
 </section>
 <section class="band plane" id="reviews">
   <h2>Daily reviews</h2>
-  <p class="soft">Written by the app's AI after each trading day. Treat them as ideas to check, not as advice.</p>
+  <p class="soft">Written by the app after each trading day. Reviews of gap trades are written by its AI, so treat them as ideas to check, not as advice.</p>
   <div id="days" style="margin-top:20px"></div>
 </section>
 <section class="band" id="trades">
@@ -114,7 +114,9 @@ td::before{content:attr(data-l);color:var(--soft);font-weight:400;text-align:lef
     <div><dt>Hit its target</dt><dd>The price moved about 4% the right way, so the app closed the trade and kept the profit.</dd></div>
     <div><dt>Hit its safety limit</dt><dd>The price moved about 2% the wrong way, so the app closed the trade to stop the loss growing.</dd></div>
     <div><dt>Closed at end of day</dt><dd>Neither happened, so the app closed the trade before the market shut.</dd></div>
-    <div><dt>Why profit is an estimate</dt><dd>The app uses the stock's opening price that morning, not the exact price the trade got. The true figure can be higher or lower.</dd></div>
+    <div><dt>Trend turned down</dt><dd>The S&amp;P 500 fund finished a month below its 10-month average, so the app sold it and moved to cash.</dd></div>
+    <div><dt>So far</dt><dd>What a trade that is still open would make or lose if it closed at the last recorded price. It is not in the total.</dd></div>
+    <div><dt>Why profit is an estimate</dt><dd>For gap trades, the app uses the stock's opening price that morning, not the exact price the trade got. The true figure can be higher or lower.</dd></div>
   </dl>
   <p class="soft" style="margin-top:28px">This page was built on <span id="built"></span> and does not update by itself. To refresh it, run <code>python dashboard.py</code> in the trading-system folder.</p>
 </section>
@@ -133,7 +135,7 @@ const day = (s, opts) => new Date(s + 'T12:00').toLocaleDateString('en-GB', opts
 const short = s => day(s, {day: 'numeric', month: 'short'});
 const long = s => day(s, {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'});
 const many = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
-const REASON = {target: 'Hit its target', stop: 'Hit its safety limit', flatten: 'Closed at end of day'};
+const REASON = {target: 'Hit its target', stop: 'Hit its safety limit', flatten: 'Closed at end of day', trend: 'Trend turned down', limit: 'Hit the loss limit', manual: 'Sold by hand'};
 
 let source = DATA.real.total.trades ? 'real' : 'sample', filter = 'all';
 
@@ -193,7 +195,7 @@ function drawTrades() {
   $('shown').textContent = `Showing ${keep.length} of ${many(all.length, 'trade')}, newest first.`;
   const heads = [...document.querySelectorAll('thead th')];
   $('rows').replaceChildren(...keep.map(t => {
-    const none = t.result === 'open' ? 'Still open' : t.result === 'missing' ? 'Not recorded' : '';
+    const none = t.result === 'open' ? (t.so_far == null ? 'Still open' : 'Still open, ' + signed(t.so_far) + ' so far') : t.result === 'missing' ? 'Not recorded' : '';
     const pnl = none ? [none] : t.result === 'even' ? ['$0.00'] : [el('span', 'mark ' + (t.pnl > 0 ? 'up' : 'down')), signed(t.pnl)];
     const cells = [[short(t.date)], [t.symbol], [t.side === 'buy' ? 'Price will rise' : 'Price will fall'], [t.shares.toLocaleString('en-US')],
       [cash(t.entry)], [t.exit == null ? '–' : cash(t.exit)], [none ? '–' : REASON[t.reason] || t.reason || 'Not recorded'], [el('span', '', ...pnl)]];
@@ -226,6 +228,7 @@ function drawReviews() {
 
 function draw() {
   const {total: t, days} = DATA[source], closed = t.trades - t.unfinished;
+  const held = DATA[source].trades.filter(x => x.result === 'open' && x.so_far != null);
   for (const b of $('source').children) b.setAttribute('aria-pressed', b.dataset.v === source);
   $('example').hidden = source !== 'sample';
   $('title').textContent = !t.trades ? 'No paper trades recorded yet' : !closed ? 'No finished trades yet'
@@ -233,7 +236,8 @@ function draw() {
   $('intro').textContent = !t.trades
     ? (days.length ? `The app has saved ${many(days.length, 'daily review')} but no trades. ` : '') + 'Once it places a paper trade, run python dashboard.py again and your results will appear here.'
     : `Estimated pretend-money result from ${short(days[0].date)} to ${long(days[days.length - 1].date).replace(/^\w+ /, '')}.`
-      + (t.unfinished ? ` ${many(t.unfinished, 'trade')} with no result ${t.unfinished === 1 ? 'is' : 'are'} not counted.` : '');
+      + (t.unfinished ? ` ${many(t.unfinished, 'trade')} with no result ${t.unfinished === 1 ? 'is' : 'are'} not counted.` : '')
+      + held.map(x => ` Holding ${x.shares.toLocaleString('en-US')} ${x.symbol}, ${signed(x.so_far)} so far.`).join('');
   $('figures').hidden = $('trades').hidden = !t.trades;
   $('reviews').hidden = !days.length;
   const key = [['Trades', t.trades], ['Made money', t.wins], ['Lost money', t.losses], ['Share that made money', closed ? Math.round(t.wins / closed * 100) + '%' : '–']];

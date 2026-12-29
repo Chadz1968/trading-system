@@ -38,6 +38,8 @@ def load_records(path: Path) -> list[dict]:
 def _result(trade: dict, today: str) -> str:
     """'win', 'loss', 'even', 'open' (today's), or 'missing' (an older trade with no result)."""
     pnl = trade.get("pnl")
+    if trade.get("strategy") == "slow_trend" and trade.get("outcome") == "open":
+        return "open"   # held for months, so an old date is normal
     if trade.get("outcome") == "open" or pnl is None:
         return "open" if trade["date"] >= today else "missing"
     return "win" if pnl > 0 else "loss" if pnl < 0 else "even"
@@ -62,6 +64,9 @@ def build_view(trades: list[dict], summaries: list[dict], today: str) -> dict:
             "reason": t.get("exit_reason"),
             "pnl": t.get("pnl"),
             "result": _result(t, today),
+            "so_far": t.get("open_pnl"),
+            # A trade held for months counts on the day it closed.
+            "counts_on": t.get("exit_date") or t["date"],
         }
         for t in trades
     ]
@@ -69,9 +74,9 @@ def build_view(trades: list[dict], summaries: list[dict], today: str) -> dict:
     reviews = {s["date"]: s for s in summaries}
 
     days = []
-    for day in sorted({r["date"] for r in rows} | set(reviews)):
+    for day in sorted({r["counts_on"] for r in rows} | set(reviews)):
         review = reviews.get(day, {})
-        todays = [r for r in rows if r["date"] == day]
+        todays = [r for r in rows if r["counts_on"] == day]
         if todays:
             count = {k: sum(r["result"] == k for r in todays) for k in ("win", "loss", "even")}
             trades_n, wins, losses, even = len(todays), count["win"], count["loss"], count["even"]

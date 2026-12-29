@@ -11,7 +11,14 @@ the market shuts early (13:00 ET).
 All internal logic uses US Eastern Time (ET) so it self-corrects for DST on
 both sides of the Atlantic — no manual time adjustments needed when clocks change.
 
-Schedule on a normal 09:30–16:00 ET day (UK times are shown at startup):
+STRATEGY in config.py decides which schedule runs. On a normal 09:30–16:00 ET
+day (UK times are shown at startup):
+
+Slow trend:
+  15:50 ET  — 10 minutes before closing: trend check, and any trade it needs
+  16:05 ET  — 5 minutes after closing: record results
+
+Gaps:
   09:31 ET  — 1 minute after opening: morning scan + order placement
   15:55 ET  — 5 minutes before closing: flatten all open positions
   16:05 ET  — 5 minutes after closing: end-of-day reflector + post-mortem
@@ -20,8 +27,8 @@ Run with:
     python scheduler.py
 
 Stop with Ctrl+C. Finished stages are only remembered while this is running, so
-restarting within a few minutes of a stage can run it again. The morning scan
-still respects the daily trade cap if that happens.
+restarting within a few minutes of a stage can run it again. Neither strategy
+places extra trades if that happens.
 """
 
 import time
@@ -31,7 +38,7 @@ from datetime import date, datetime, timedelta
 from alpaca.trading.requests import GetCalendarRequest
 
 import main as trading_main
-from config import get_trading_client
+from config import get_trading_client, STRATEGY
 
 _ET = zoneinfo.ZoneInfo("America/New_York")
 _UK = zoneinfo.ZoneInfo("Europe/London")
@@ -39,13 +46,23 @@ _UK = zoneinfo.ZoneInfo("Europe/London")
 MORNING = "MORNING SCAN"
 FLATTEN = "FLATTEN POSITIONS"
 END_OF_DAY = "END OF DAY"
+TREND_CHECK = "SLOW TREND CHECK"
 
 # (measured from, offset in minutes, window in minutes, label, function)
-_SCHEDULE: list[tuple[str, int, int, str, callable]] = [
-    ("open",   1,  5, MORNING,    trading_main.morning_run),
-    ("close", -5,  4, FLATTEN,    trading_main.flatten_run),
-    ("close",  5, 10, END_OF_DAY, trading_main.eod_run),
-]
+_SCHEDULES: dict[str, list[tuple[str, int, int, str, callable]]] = {
+    "gaps": [
+        ("open",   1,  5, MORNING,    trading_main.morning_run),
+        ("close", -5,  4, FLATTEN,    trading_main.flatten_run),
+        ("close",  5, 10, END_OF_DAY, trading_main.eod_run),
+    ],
+    # The trend is checked daily, not monthly, so a day when the computer was off
+    # is caught up on the next one. The answer only changes once a month.
+    "slow_trend": [
+        ("close", -10, 8, TREND_CHECK, trading_main.trend_run),
+        ("close",  5, 10, END_OF_DAY,  trading_main.eod_run),
+    ],
+}
+_SCHEDULE = _SCHEDULES[STRATEGY]
 
 
 def _now_et() -> datetime:
@@ -104,7 +121,7 @@ class DailySchedule:
                     print(f"[Scheduler] Can't get market hours, so no new trades until I can: {exc}")
                 usual = (datetime(day.year, day.month, day.day, 9, 30, tzinfo=_ET),
                          datetime(day.year, day.month, day.day, 16, 0, tzinfo=_ET))
-                return [s for s in _stages(usual) if s[2] != MORNING]
+                return [s for s in _stages(usual) if s[2] not in (MORNING, TREND_CHECK)]
             if self.known_hours[day] is None:
                 print(f"[Scheduler] US market is closed on {day:%A %d %b %Y}. Nothing to run.")
         hours = self.known_hours[day]

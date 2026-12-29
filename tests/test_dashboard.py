@@ -71,3 +71,13 @@ def test_missing_numbers_and_damaged_files(tmp_path):
     log.write_text("[{")
     with pytest.raises(SystemExit, match="trade_log.json is damaged"):
         dashboard.build(tmp_path)
+
+
+def test_a_slow_trend_holding_stays_open_and_counts_on_the_day_it_closes():
+    held = _trade(day="2026-01-05", strategy="slow_trend", open_pnl=120.5)
+    row, = dashboard.build_view([held], [], TODAY)["trades"]
+    assert (row["result"], row["so_far"]) == ("open", 120.5)
+
+    sold = _trade(day="2026-01-05", pnl=300, strategy="slow_trend", exit_date="2026-12-09")
+    day, = dashboard.build_view([sold], [], TODAY)["days"]
+    assert (day["date"], day["pnl"]) == ("2026-12-09", 300)

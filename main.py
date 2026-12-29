@@ -1,8 +1,13 @@
 """
-Main orchestrator — runs the full agent pipeline:
-  Finder → Filter → Risk → (place orders) → Reflector log
+Main orchestrator. STRATEGY in config.py decides what it runs.
 
-Usage:
+With "slow_trend":
+  python main.py                   # check the trend, and buy or sell SPY if needed
+  python main.py --eod             # record results (run after the market closes)
+  python main.py --flatten --force # sell everything now
+
+With "gaps", the full agent pipeline:
+  Finder → Filter → Risk → (place orders) → Reflector log
   python main.py           # run morning scan + place trades
   python main.py --flatten # cancel open orders and close all positions (run ~15:55 ET)
   python main.py --eod     # run end-of-day reflector + post-mortem (run ~16:05 ET)
@@ -15,7 +20,15 @@ import finder_agent
 import filter_agent
 import risk_agent
 import reflector_agent
-from config import get_trading_client, MAX_TRADES_PER_DAY
+import slow_trend_agent
+from config import get_trading_client, MAX_TRADES_PER_DAY, STRATEGY
+
+
+def trend_run():
+    print("=" * 60)
+    print("  TRADING SYSTEM — SLOW TREND CHECK")
+    print("=" * 60)
+    slow_trend_agent.run()
 
 
 def morning_run():
@@ -64,6 +77,7 @@ def morning_run():
 
 
 def flatten_run():
+    """Sell everything. The gap strategy does this daily; slow trend never does."""
     print("=" * 60)
     print("  TRADING SYSTEM — FLATTEN POSITIONS")
     print("=" * 60)
@@ -84,7 +98,7 @@ def eod_run():
     print("=" * 60)
     print("  TRADING SYSTEM — END OF DAY")
     print("=" * 60)
-    summary = reflector_agent.close_day()
+    summary = (slow_trend_agent if STRATEGY == "slow_trend" else reflector_agent).close_day()
     print("\n--- Daily Summary ---")
     for k, v in summary.items():
         if k != "insights":
@@ -97,11 +111,17 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Multi-Agent Trading System")
     parser.add_argument("--flatten", action="store_true", help="Cancel open orders and close all positions (~15:55 ET)")
     parser.add_argument("--eod",     action="store_true", help="Run end-of-day reflector + post-mortem (~16:05 ET)")
+    parser.add_argument("--force",   action="store_true", help="With --flatten: sell even though slow trend is meant to hold")
     args = parser.parse_args()
 
-    if args.flatten:
+    if args.flatten and STRATEGY == "slow_trend" and not args.force:
+        print("Slow trend holds for months, so it has no daily sell-everything step.")
+        print("To sell everything anyway, run: python main.py --flatten --force")
+    elif args.flatten:
         flatten_run()
     elif args.eod:
         eod_run()
+    elif STRATEGY == "slow_trend":
+        trend_run()
     else:
         morning_run()
