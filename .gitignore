@@ -5,6 +5,7 @@ __pycache__/
 *.pyo
 venv/
 .venv/
+.vs/
 trade_log.json
 trade_log.csv
 peak_equity.json
