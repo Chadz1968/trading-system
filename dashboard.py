@@ -16,6 +16,8 @@ import webbrowser
 from datetime import date, datetime
 from pathlib import Path
 
+from config import STRATEGY
+
 HERE = Path(__file__).resolve().parent
 TRADE_LOG = "trade_log.json"
 SUMMARY_LOG = "daily_summaries.json"
@@ -45,13 +47,16 @@ def _result(trade: dict, today: str) -> str:
     return "win" if pnl > 0 else "loss" if pnl < 0 else "even"
 
 
-def build_view(trades: list[dict], summaries: list[dict], today: str) -> dict:
+def build_view(trades: list[dict], summaries: list[dict], today: str, strategy: str = STRATEGY) -> dict:
     """
     Work out everything the page shows.
 
     Totals are added up from the individual trades. A day's saved summary is used
     only when that day has no trades in the log, because a trade's result can be
     filled in after its summary was written.
+
+    "gaps" and "trend" say which strategies' wording the page needs: the one the
+    app is set to, plus any other one that has trades in the log.
     """
     rows = [
         {
@@ -97,12 +102,57 @@ def build_view(trades: list[dict], summaries: list[dict], today: str) -> dict:
 
     total = {k: sum(d[k] for d in days) for k in ("trades", "wins", "losses", "unfinished")}
     total["pnl"] = round(sum(d["pnl"] for d in days), 2)
-    return {"total": total, "days": days, "trades": rows[::-1]}
+    is_trend = [t.get("strategy") == "slow_trend" for t in trades]
+    return {
+        "total": total, "days": days, "trades": rows[::-1],
+        "gaps": strategy == "gaps" or not all(is_trend),
+        "trend": strategy == "slow_trend" or any(is_trend),
+    }
 
 
-def sample_records() -> tuple[list[dict], list[dict]]:
+def sample_records(strategy: str = STRATEGY) -> tuple[list[dict], list[dict]]:
+    """Made-up trades and reviews in the same format as the real files."""
+    return _gap_sample() if strategy == "gaps" else _trend_sample()
+
+
+def _trend_sample() -> tuple[list[dict], list[dict]]:
     """
-    Made-up trades in the same format as the real files, following the app's rules:
+    Slow trend starting with $100,000: buy with 98% of the money on the first
+    trading day of a month, sell the same way. DEMO-FUND is not a real fund.
+    """
+    later = " The trend is judged again after the month ends."
+    plan = [  # bought, price, sold, price
+        ("2024-03-01", 400.00, "2024-10-01", 432.00),
+        ("2025-01-02", 440.00, "2025-04-01", 418.00),
+        ("2025-07-01", 425.00, "2026-03-02", 446.25),
+        ("2026-06-01", 452.00, None, None),
+    ]
+    money, trades, notes = 100_000, [], {}
+    for bought, entry, sold, exit_price in plan:
+        shares = int(money * 0.98 / entry)
+        trade = {
+            "date": bought, "strategy": "slow_trend", "symbol": "DEMO-FUND", "side": "buy",
+            "shares": shares, "entry_price": entry, "exit_price": exit_price,
+            "exit_reason": None, "pnl": None, "outcome": "open",
+        }
+        if sold:
+            pnl = round((exit_price - entry) * shares, 2)
+            money += pnl
+            trade.update(exit_reason="trend", exit_date=sold, pnl=pnl, outcome="win" if pnl > 0 else "loss")
+            notes[sold] = f"Holding cash. Sold {shares} DEMO-FUND today for a result of ${pnl:,.2f}."
+        else:
+            for day, price in ((bought, 451.50), ("2026-12-09", 461.00), ("2026-12-10", 463.00)):
+                so_far = round((price - entry) * shares, 2)
+                notes[day] = (f"Holding {shares} DEMO-FUND, {'up' if so_far >= 0 else 'down'} "
+                              f"${abs(so_far):,.2f} since buying.")
+            trade["open_pnl"] = so_far
+        trades.append(trade)
+    return trades, [{"date": day, "insights": text + later} for day, text in notes.items()]
+
+
+def _gap_sample() -> tuple[list[dict], list[dict]]:
+    """
+    Gap trades, following that strategy's rules:
     about $1,000 at risk per trade, stop 2% away, target 4% away. The DEMO names
     are not real stocks.
     """
