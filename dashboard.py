@@ -1,0 +1,186 @@
+"""
+Dashboard: turns the saved trade records into a page you can open in a browser.
+
+    python dashboard.py            # build dashboard.html and open it
+    python dashboard.py --no-open  # build it without opening it
+
+It only reads trade_log.json and daily_summaries.json from this folder. It never
+contacts Alpaca or OpenAI, needs no keys, and cannot place or change a trade.
+Run it again whenever you want the page to show newer trades.
+"""
+
+import argparse
+import json
+import sys
+import webbrowser
+from datetime import date, datetime
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+TRADE_LOG = "trade_log.json"
+SUMMARY_LOG = "daily_summaries.json"
+TEMPLATE = HERE / "dashboard_template.html"
+OUTPUT = "dashboard.html"
+SAMPLE_TODAY = "2026-12-11"  # the day after the last made-up trade
+
+
+def load_records(path: Path) -> list[dict]:
+    """Read one of the saved files. A file that doesn't exist yet means no records."""
+    if not path.exists():
+        return []
+    # Python can save "NaN" for a missing number, which a browser cannot read.
+    records = json.loads(path.read_text(encoding="utf-8"), parse_constant=lambda _: None)
+    if not isinstance(records, list):
+        raise ValueError("expected a list of records")
+    return records
+
+
+def _result(trade: dict, today: str) -> str:
+    """'win', 'loss', 'even', 'open' (today's), or 'missing' (an older trade with no result)."""
+    pnl = trade.get("pnl")
+    if trade.get("outcome") == "open" or pnl is None:
+        return "open" if trade["date"] >= today else "missing"
+    return "win" if pnl > 0 else "loss" if pnl < 0 else "even"
+
+
+def build_view(trades: list[dict], summaries: list[dict], today: str) -> dict:
+    """
+    Work out everything the page shows.
+
+    Totals are added up from the individual trades. A day's saved summary is used
+    only when that day has no trades in the log, because a trade's result can be
+    filled in after its summary was written.
+    """
+    rows = [
+        {
+            "date": t["date"],
+            "symbol": t["symbol"],
+            "side": t["side"],
+            "shares": t["shares"],
+            "entry": t["entry_price"],
+            "exit": t.get("exit_price"),
+            "reason": t.get("exit_reason"),
+            "pnl": t.get("pnl"),
+            "result": _result(t, today),
+        }
+        for t in trades
+    ]
+    # If the end-of-day step ran twice, the later review of that day wins.
+    reviews = {s["date"]: s for s in summaries}
+
+    days = []
+    for day in sorted({r["date"] for r in rows} | set(reviews)):
+        review = reviews.get(day, {})
+        todays = [r for r in rows if r["date"] == day]
+        if todays:
+            count = {k: sum(r["result"] == k for r in todays) for k in ("win", "loss", "even")}
+            trades_n, wins, losses, even = len(todays), count["win"], count["loss"], count["even"]
+            pnl = sum(r["pnl"] for r in todays if r["result"] in count)
+        else:
+            trades_n = review.get("total_trades", 0)
+            wins, losses, even = review.get("wins", 0), review.get("losses", 0), 0
+            pnl = review.get("total_pnl", 0)
+        days.append({
+            "date": day,
+            "trades": trades_n,
+            "wins": wins,
+            "losses": losses,
+            "unfinished": trades_n - wins - losses - even,
+            "pnl": round(pnl, 2),
+            "review": review.get("insights", ""),
+        })
+
+    total = {k: sum(d[k] for d in days) for k in ("trades", "wins", "losses", "unfinished")}
+    total["pnl"] = round(sum(d["pnl"] for d in days), 2)
+    return {"total": total, "days": days, "trades": rows[::-1]}
+
+
+def sample_records() -> tuple[list[dict], list[dict]]:
+    """
+    Made-up trades in the same format as the real files, following the app's rules:
+    about $1,000 at risk per trade, stop 2% away, target 4% away. The DEMO names
+    are not real stocks.
+    """
+    plan = [  # day, stock, side, entry price, how it closed, exit price
+        ("2026-12-01", "DEMO-A", "buy", 50.00, "target", 52.00),
+        ("2026-12-01", "DEMO-B", "buy", 125.00, "stop", 122.50),
+        ("2026-12-02", "DEMO-C", "sell", 80.00, "stop", 81.60),
+        ("2026-12-02", "DEMO-D", "buy", 40.00, "flatten", 40.22),
+        ("2026-12-03", "DEMO-E", "buy", 200.00, "target", 208.00),
+        ("2026-12-07", "DEMO-A", "buy", 52.00, "stop", 50.96),
+        ("2026-12-07", "DEMO-F", "sell", 100.00, "stop", 102.00),
+        ("2026-12-07", "DEMO-G", "buy", 25.00, "flatten", 24.88),
+        ("2026-12-08", "DEMO-H", "sell", 160.00, "target", 153.60),
+        ("2026-12-08", "DEMO-B", "buy", 120.00, "stop", 117.60),
+        ("2026-12-09", "DEMO-C", "buy", 78.00, "stop", 76.44),
+        ("2026-12-09", "DEMO-D", "sell", 41.00, "flatten", 40.70),
+        ("2026-12-10", "DEMO-E", "buy", 210.00, "flatten", 212.10),
+        ("2026-12-10", "DEMO-F", "buy", 98.00, None, None),
+    ]
+    notes = {
+        "2026-12-01": "- DEMO-A kept rising after the open and reached its target.\n"
+                      "- DEMO-B turned around early and hit its safety limit.\n"
+                      "- One win was worth about two losses, as planned.",
+        "2026-12-02": "- Betting on DEMO-C to fall did not work: it climbed all morning.\n"
+                      "- DEMO-D barely moved and was closed at the end of the day.",
+        "2026-12-03": "- The only trade of the day reached its target.\n"
+                      "- One trade is too few to learn much from.",
+        "2026-12-04": "No trades today — nothing to analyse.",
+        "2026-12-07": "- All three trades lost money.\n"
+                      "- The safety limits did their job and kept each loss near $1,000 or less.\n"
+                      "- Idea to test: take fewer trades when the whole market is falling.",
+        "2026-12-08": "- DEMO-H fell as expected and reached its target.\n"
+                      "- DEMO-B lost for the second time this month.",
+        "2026-12-09": "- DEMO-C hit its safety limit within the first hour.\n"
+                      "- DEMO-D made a small profit by the close.",
+        "2026-12-10": "- DEMO-E made a modest gain.\n"
+                      "- DEMO-F has no recorded result, so it is left out of the total.",
+    }
+    trades = []
+    for day, symbol, side, entry, reason, exit_price in plan:
+        shares = int(1000 / (entry * 0.02))
+        pnl = None
+        if exit_price is not None:
+            pnl = round((exit_price - entry) * shares * (1 if side == "buy" else -1), 2)
+        trades.append({
+            "date": day, "symbol": symbol, "side": side, "shares": shares,
+            "entry_price": entry, "exit_price": exit_price, "exit_reason": reason, "pnl": pnl,
+            "outcome": "open" if pnl is None else "win" if pnl > 0 else "loss",
+        })
+    return trades, [{"date": day, "insights": text} for day, text in notes.items()]
+
+
+def render(real: dict, sample: dict, built: str) -> str:
+    """Put the numbers into the page template."""
+    data = json.dumps({"real": real, "sample": sample, "built": built}, allow_nan=False)
+    # Stops any text in the records from being treated as part of the page's code.
+    data = data.replace("<", "\\u003c")
+    return TEMPLATE.read_text(encoding="utf-8").replace("__DASHBOARD_DATA__", data)
+
+
+def build(folder: Path = HERE) -> Path:
+    today = str(date.today())
+    records = []
+    for name in (TRADE_LOG, SUMMARY_LOG):
+        try:
+            records.append(load_records(folder / name))
+        except ValueError as e:
+            sys.exit(f"[Dashboard] {name} is damaged and could not be read ({e}). Nothing was changed.")
+    page = render(
+        build_view(*records, today),
+        build_view(*sample_records(), SAMPLE_TODAY),
+        datetime.now().strftime("%Y-%m-%dT%H:%M"),
+    )
+    output = folder / OUTPUT
+    output.write_text(page, encoding="utf-8")
+    return output
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Build a page showing paper trades and profit or loss")
+    parser.add_argument("--no-open", action="store_true", help="build the page without opening it")
+    args = parser.parse_args()
+    path = build()
+    print(f"[Dashboard] Page saved to {path}")
+    if not args.no_open:
+        webbrowser.open(path.as_uri())

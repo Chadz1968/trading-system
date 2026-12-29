@@ -39,6 +39,8 @@ trading-system/
 ├── filter_agent.py         ← validates technicals, enforces trade cap
 ├── risk_agent.py           ← sizes positions, enforces drawdown stop
 ├── reflector_agent.py      ← logs trades, runs LLM post-mortems
+├── dashboard.py            ← builds the results page (dashboard.html)
+├── dashboard_template.html ← layout of the results page
 ├── main.py                 ← orchestrates the full pipeline
 ├── trade_log.json          ← created at runtime
 └── daily_summaries.json    ← created at runtime
@@ -104,7 +106,12 @@ python main.py
 
 # End of day — reconcile fills and run post-mortem
 python main.py --eod
+
+# See your trades, profit or loss, and daily reviews in your browser
+python dashboard.py
 ```
+
+The results page only reads the saved files. It needs no keys and never contacts Alpaca. Until there are real trades it opens on example data, marked in yellow.
 
 ---
 
@@ -129,4 +136,5 @@ python main.py --eod
 - [ ] Backtest gap-and-momentum signals on historical data
 - [ ] Add bracket orders (take-profit target at 2:1 R/R)
 - [ ] Feed prior day's Reflector insights into the Finder prompt
-- [ ] Add a dashboard / daily email summary
+- [x] Results page (`dashboard.py`)
+- [ ] Daily email summary

@@ -7,3 +7,6 @@ venv/
 trade_log.json
 trade_log.csv
 *.log
+
+# Results page, rebuilt by dashboard.py (holds your trades)
+dashboard.html
